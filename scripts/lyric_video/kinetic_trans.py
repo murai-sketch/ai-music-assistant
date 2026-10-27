@@ -50,6 +50,9 @@ DEFAULT_SEC = {
 # つなぎの長さの範囲（秒）と、今のカットの長さに対する上限の割合。長さ＝clamp(部品の長さ, 下限, min(上限, カットの長さ × 割合))
 SEC_MIN, SEC_MAX, CUT_RATIO = 0.12, 0.6, 0.45
 
+# blocks の、替わった所を一瞬走る差し色の濃さ（0〜1）。明るい地に暗い差し色だと、窓の平均の明るさが大きく往復して点滅の規則に触れる（デモで実測）ので弱めにしてある
+BLOCK_FLASH = 0.12
+
 # 画面効果としての明るさの変化が大きいもの（点滅の規則で、前の切り替えから MIN_FLASH_GAP 以上空ける）
 FLASHY = ("whip",)
 
@@ -512,7 +515,7 @@ def _blocks(A, B, p, P, c):
             _rect(dm, x0, y0, x1 - 1, y1 - 1, 255)
             f = 1 - (p - r) / 0.1
             if f > 0:
-                _rect(df, x0, y0, x1 - 1, y1 - 1, int(255 * f * 0.75 + 0.5))
+                _rect(df, x0, y0, x1 - 1, y1 - 1, int(255 * f * BLOCK_FLASH + 0.5))
     out = Image.composite(B, A, mask)
     return _paint(out, c.accent, flash)
 
