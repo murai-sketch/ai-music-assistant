@@ -53,6 +53,23 @@ SEC_MIN, SEC_MAX, CUT_RATIO = 0.12, 0.6, 0.45
 # blocks の、替わった所を一瞬走る差し色の濃さ（0〜1）。明るい地に暗い差し色だと、窓の平均の明るさが大きく往復して点滅の規則に触れる（デモで実測）ので弱めにしてある
 BLOCK_FLASH = 0.12
 
+# tiles_fall のマスの数（長辺を割る数。画面 1080×1920 ではマス 120〜160px）。**1フレームで落ちる距離（590〜710px）をマスの大きさより小さくするため**
+# 6〜9（213〜320px）から 12〜16 に増やした。マスが大きいと、落ちる暗い破片が後ろの明るい面を1フレームおきに覆い、360×480 の窓で 4〜6回/秒の点滅になる（実測）。
+# デモの「直す前」を作るときだけ (6, 9) に差し替える
+TILES_FALL_N = (12, 16)
+
+# シャッター（つなぎの層の共通の切り替え）。名前 → 1フレームの中を何分割して平均するか。**既定は無し。いま on なのは strip_slam だけ。**
+# 速く動く断片が 1フレームで自分の大きさより遠くへ動くと、窓の明暗が1フレームおきに往復して点滅になる。1フレームの中の複数の時刻を描いて平均すると、
+# 断片が連続して見える。平均は線形（光の量）で取る（sRGB のまま平均すると効きが1段甘い）。分割の下限は 3（2分割は光の量で平均しても 3回/秒で足りない）。
+# 費用は分割数ぶんの倍（つなぎの最中のフレームだけ）。zoom_through は暗い地で 2回/秒（警告）なので、ここに {"zoom_through": 3} を足せば掛かる（いまは掛けない）
+SHUTTER = {"strip_slam": 3}
+SHUTTER_MIN = 3
+
+# strip_slam の控え：シャッターのぶれが短冊の叩きつけを鈍らせると判断したときに、シャッターを外して（SHUTTER から strip_slam を除いて）これを 0.6〜0.95 にする。
+# 短冊を「1フレームで動く距離」に応じて暗くする（暗さ＝SLAM_DIM × min(1, 1フレームの距離 / SLAM_DIM_REF_PX)）。0 は使わない（既定）
+SLAM_DIM = 0.0
+SLAM_DIM_REF_PX = 480
+
 # 画面効果としての明るさの変化が大きいもの（点滅の規則で、前の切り替えから MIN_FLASH_GAP 以上空ける）
 FLASHY = ("whip",)
 
@@ -151,7 +168,7 @@ def params(name, seed, k, size):
     if name == "whip":
         return {"dir": -1 if r.chance(0.65) else 1, "vert": r.chance(0.2)}
     if name == "tiles_fall":
-        n = r.int(6, 9)
+        n = r.int(*TILES_FALL_N)
         cell = max(W, H) / n
         cols, rows = math.ceil(W / cell), math.ceil(H / cell)
         tab = [[tuple(_cell_r(seed, k, name, i, j, e) for e in (3, 4, 5, 6)) for i in range(cols)] for j in range(rows)]
@@ -629,18 +646,11 @@ def _rule_wipe(A, B, p, P, c):
     return _paint(out, c.accent, rule)
 
 
-def _strip_slam(A, B, p, P, c):
-    """短冊スラム。短冊が1本ずつ落ちて弾んで着地する（落ちる前の A は少し暗くなる）"""
-    W, H = A.size
-    n = P["n"]
-    out = _darken(A, 0.3 * p)
-    out = out.copy() if out is A else out
-    for i in range(n):
-        k = n - 1 - i if P["rev"] else i
-        d = k / n * 0.45
-        q = _clamp((p - d) / 0.55)
-        if q <= 0:
-            continue
+def _slam_y(q, H, up):
+    """短冊 1本の縦の位置（px）。q は 0〜1 の進み。落ちて弾んで着地する。q<=0 は画面の外（まだ落ちていない）"""
+    if q <= 0:
+        y = -float(H)
+    else:
         tl = 0.62
         if q < tl:
             f = q / tl
@@ -648,11 +658,31 @@ def _strip_slam(A, B, p, P, c):
         else:
             t = (q - tl) / (1 - tl)
             y = -H * 0.06 * abs(math.sin(t * math.pi * 2)) * (1 - t)
-        if P["up"]:
-            y = -y
+    return -y if up else y
+
+
+def _strip_slam(A, B, p, P, c):
+    """短冊スラム。短冊が1本ずつ落ちて弾んで着地する（落ちる前の A は少し暗くなる）。
+    SLAM_DIM が 0 でないとき（控え）は、短冊を 1フレームで動く距離に応じて暗くする（c.dp＝1フレームぶんの進みが要る）"""
+    W, H = A.size
+    n = P["n"]
+    out = _darken(A, 0.3 * p)
+    out = out.copy() if out is A else out
+    dp = getattr(c, "dp", None)
+    for i in range(n):
+        k = n - 1 - i if P["rev"] else i
+        d = k / n * 0.45
+        q = _clamp((p - d) / 0.55)
+        if q <= 0:
+            continue
+        y = _slam_y(q, H, P["up"])
         x0, x1 = round(i * W / n), round((i + 1) * W / n)
         yy = int(round(y))
-        out.paste(B.crop((x0, 0, x1, H)), (x0, yy))
+        piece = B.crop((x0, 0, x1, H))
+        if SLAM_DIM > 0 and dp:
+            speed = abs(y - _slam_y(_clamp((p - dp - d) / 0.55), H, P["up"]))        # 1フレームで動いた距離（px）
+            piece = _darken(piece, SLAM_DIM * min(1.0, speed / SLAM_DIM_REF_PX))
+        out.paste(piece, (x0, yy))
         if q < 1:
             th = max(3, round(H * 0.008))
             ly = (yy - 3) if P["up"] else (yy + H - 3)
@@ -1005,17 +1035,68 @@ class Ctx:
     def __init__(self, bg, bg_prev, accent, accent2=None):
         self.bg, self.bg_prev, self.accent = tuple(bg), tuple(bg_prev), tuple(accent)
         self.accent2 = tuple(accent2) if accent2 is not None else self.accent
+        self.dp = None      # 1フレームぶんの進み（blend が呼ぶたびに入れる。シャッターと strip_slam の控えが使う）
 
 
-def blend(name, A, B, p, prm, ctx):
-    """A（前のカットの最後の画）と B（今のカットの画）を進み p で合成する。p<=0 は A、p>=1 は B をそのまま返す。A・B は書き換えない"""
+_LIN_LUT = None
+_ENC_LUT = None
+_ENC_N = 16383
+
+
+def _lin_tables():
+    """sRGB の 0〜255 → 線形（光の量。float32）の表と、線形 0〜1 を 16383 段にしたものから sRGB 0〜255 へ戻す表。同じ値を平均しても元の値に戻る細かさ"""
+    global _LIN_LUT, _ENC_LUT
+    if _LIN_LUT is None:
+        v = np.arange(256, dtype=np.float64) / 255.0
+        _LIN_LUT = np.where(v <= 0.04045, v / 12.92, ((v + 0.055) / 1.055) ** 2.4).astype(np.float32)
+        x = np.arange(_ENC_N + 1, dtype=np.float64) / _ENC_N
+        enc = np.where(x <= 0.0031308, x * 12.92, 1.055 * np.power(x, 1 / 2.4) - 0.055)
+        _ENC_LUT = np.clip(np.rint(enc * 255.0), 0, 255).astype(np.uint8)
+    return _LIN_LUT, _ENC_LUT
+
+
+def _mean_linear(images):
+    """RGB の画像の並びを、光の量（線形）で平均する。全部同じ画像（同じ物）ならそれをそのまま返す"""
+    if all(im is images[0] for im in images):
+        return images[0]
+    lin, enc = _lin_tables()
+    acc = None
+    for im in images:
+        a = lin[np.asarray(im)]
+        acc = a if acc is None else acc + a
+    acc *= np.float32(1.0 / len(images))
+    idx = np.rint(acc * np.float32(_ENC_N)).astype(np.int32)
+    return Image.fromarray(enc[idx])
+
+
+def _blend_one(name, A, B, p, prm, ctx):
+    if not p > 0:
+        return A
+    if p >= 1:
+        return B
+    return _FUNCS[name](A, B, p, prm, ctx)
+
+
+def blend(name, A, B, p, prm, ctx, dp=None):
+    """A（前のカットの最後の画）と B（今のカットの画）を進み p で合成する。p<=0 は A、p>=1 は B をそのまま返す。A・B は書き換えない。
+    dp＝1フレームぶんの進み（1 / (fps × つなぎの秒数)）。SHUTTER にある部品は、dp があるとき 1フレームの中の SHUTTER[name] 個の時刻（p から p+dp までを等分した各区間の真ん中。シャッターがフレームの時刻から次のフレームまで開いている形）を
+    描いて光の量で平均する（シャッター）。dp が無い（None）ときは p の 1枚だけ描く"""
     if name not in _FUNCS:
         raise ValueError(f"つなぎ '{name}' は作っていません")
     if not p > 0:
         return A
     if p >= 1:
         return B
-    out = _FUNCS[name](A, B, p, prm, ctx)
+    ctx.dp = dp
+    n = SHUTTER.get(name, 0)
+    if n and dp:
+        if n < SHUTTER_MIN:
+            raise ValueError(f"シャッターの分割は {SHUTTER_MIN} 以上が要ります（{name}: {n}）。2分割では足りません")
+        out = _mean_linear([_blend_one(name, A, B, p + dp * ((k + 0.5) / n), prm, ctx) for k in range(n)])
+        if out is A or out is B:        # 全部の時刻が A（または B）に落ちた＝平均しても元のまま。転換の途中では A／B をそのまま返さない
+            out = out.copy()
+    else:
+        out = _FUNCS[name](A, B, p, prm, ctx)
     if out.mode != "RGB" or out.size != A.size:
         raise RuntimeError(f"つなぎ {name} の戻りが RGB・{A.size} ではありません（{out.mode}・{out.size}）")
     return out
@@ -1055,6 +1136,29 @@ def selftest(size=(216, 384)):
     for name in KINDS:
         if name not in DEFAULT_SEC:
             bad.append(f"{name}: DEFAULT_SEC にありません")
+    # シャッター：名前が部品にある・分割は下限以上・A／B を書き換えない・同じ入力で同じ出力・転換の途中で A／B をそのまま返さない・端は dp があっても A／B のまま
+    for name, n in SHUTTER.items():
+        if name not in KINDS:
+            bad.append(f"シャッター: '{name}' は部品にありません")
+            continue
+        if n < SHUTTER_MIN:
+            bad.append(f"シャッター: {name} の分割 {n} は下限 {SHUTTER_MIN} 未満です")
+            continue
+        prm = params(name, 7, 3, size)
+        dp = 1.0 / (30 * DEFAULT_SEC[name])
+        if blend(name, A, B, 0.0, prm, ctx, dp) is not A or blend(name, A, B, 1.0, prm, ctx, dp) is not B:
+            bad.append(f"{name}（シャッター）: p<=0 は A、p>=1 は B をそのまま返すはずです")
+        for p in (dp * 0.2, 0.1, 0.5, 0.95, 1 - dp * 0.2):
+            o1, o2 = blend(name, A, B, p, prm, ctx, dp), blend(name, A, B, p, prm, ctx, dp)
+            if o1.tobytes() != o2.tobytes():
+                bad.append(f"{name}（シャッター） p={p:.3f}: 同じ入力で出力が変わります")
+            if o1 is A or o1 is B:
+                bad.append(f"{name}（シャッター） p={p:.3f}: 途中の進みで A／B をそのまま返しています")
+        if A.tobytes() != a0 or B.tobytes() != b0:
+            bad.append(f"{name}（シャッター）: A または B を書き換えました")
+    flat = Image.new("RGB", size, (37, 91, 200))
+    if _mean_linear([flat, flat.copy(), flat.copy()]).tobytes() != flat.tobytes():
+        bad.append("線形の平均: 同じ画 3枚を平均しても元の画に戻りません")
     return bad
 
 

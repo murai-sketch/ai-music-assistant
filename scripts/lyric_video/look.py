@@ -278,7 +278,7 @@ LINE_ITEM_KEYS = {"voice", "tail", "end", "exit", "entrance", "layout", "hold", 
                   "role", "palette", "accent", "max_px", "tracking",
                   "impact", "land", "karaoke_land", "counter", "solo", "break_after", "min_px", "max_col_chars", "ink", "text_y",
                   "carry", "accent_rows", "row_roles", "row_lengths", "clear_cap", "karaoke_cap", "hidden", "bouten", "karaoke_at",
-                  "col_lengths", "hold_amp", "hold_hz", "trans", "trans_sec"} | set(_parts.names("item"))   # trans・trans_sec：その行の頭の境目に掛ける場面のつなぎの名前（登録表の trans 群）と長さ（秒。省略可）／soak：歌っている行の染み込み／hold_amp・hold_hz：hold: breathe の振幅と周期。col_lengths：縦組みの列の字数を直接指定（単一の句が12字を超える行は、組み立て前の段が自動の折りで決まるため break_after では指定できない）
+                  "col_lengths", "hold_amp", "hold_hz", "trans", "trans_sec", "trans_seed"} | set(_parts.names("item"))   # trans・trans_sec・trans_seed：その行の頭の境目に掛ける場面のつなぎの名前（登録表の trans 群）と長さ（秒。省略可）と、向き・本数などの引き直し（整数。省略は 0）／soak：歌っている行の染み込み／hold_amp・hold_hz：hold: breathe の振幅と周期。col_lengths：縦組みの列の字数を直接指定（単一の句が12字を超える行は、組み立て前の段が自動の折りで決まるため break_after では指定できない）
 ACCENT_MODES = ("none", "key_word", "fill", "outline", "glow", "rows")   # rows：accent_rows の段だけ差し色（T35 L1）
 ITEM_ALIASES = {"tail_sec": "tail"}
 VOICE_ITEM_KEYS = {"role", "tail", "palette"}
@@ -363,6 +363,8 @@ def _normalize_item(item, allowed, where):
             raise LookError(f"direction: {where} の trans は文字列（つなぎの名前）で書いてください")
         if name == "trans_sec" and (isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v <= 0):
             raise LookError(f"direction: {where} の trans_sec は 0 より大きい数値（秒）で書いてください")
+        if name == "trans_seed" and (isinstance(v, bool) or not isinstance(v, int) or not 0 <= v <= 1_000_000):
+            raise LookError(f"direction: {where} の trans_seed は 0〜1000000 の整数で書いてください（つなぎの向き・本数などを引き直す。省略は 0）")
         if name in ("karaoke_land", "solo") and not isinstance(v, bool):
             raise LookError(f"direction: {where} の '{k}' は true / false で書いてください")
         if name == "text_y" and (isinstance(v, bool) or not isinstance(v, (int, float)) or not 0.15 <= v <= 0.85):
@@ -854,6 +856,8 @@ def validate_direction(direction, n_lines, vdefaults, theme=None):
                     raise LookError(f"direction: 行{n} の row_roles の役 '{bad[0]}' がテーマの fonts にありません")
         if item.get("trans_sec") is not None and item.get("trans") is None:
             raise LookError(f"direction: 行{n} の trans_sec は trans を書いた行だけに書けます")
+        if item.get("trans_seed") is not None and item.get("trans") is None:
+            raise LookError(f"direction: 行{n} の trans_seed は trans を書いた行だけに書けます")
         if item.get("trans") is not None:
             _check_trans_item(n, item, by_line, hidden, theme)
         if item.get("decor") is not None:

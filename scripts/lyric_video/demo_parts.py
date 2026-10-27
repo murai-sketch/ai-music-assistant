@@ -23,6 +23,8 @@ demo_parts.py
   python3 demo_parts.py K2            # 転換（薄れが止まる）と長い1行の保持（静止／染み込み／breathe）。T39 回2。置き場は _work/_demo_T38/T39/回2/。値と記号の対応は回2/_対応表_見せない.md
   python3 demo_parts.py K3            # 間奏明けの切れ目（その場で替わる／裏写り）。T39 回3。置き場は _work/_demo_T38/T39/回3/。値と記号の対応は回3/_対応表_見せない.md
   python3 demo_parts.py T1            # 場面のつなぎ（カット間の転換）。段ごと（第1段12・第2段4・第3段6）× 暗い地・白地 × 長さ3通り（候補A〜C）。置き場は _work/_demo_T33/T1/。値と記号の対応は T1/_対応表_見せない.md
+  python3 demo_parts.py T1F           # 点滅を直した2本（strip_slam・tiles_fall）の「直す前／直した後」。各2本、記号だけ。置き場は _work/_demo_T33/T1_直し2本/。値と記号の対応は _対応表_見せない.md
+  python3 demo_parts.py T1F-M         # 同じ2本の点滅の測定用（境目24か所×前後×暗い地・白地。人に見せない）。置き場は _work/_demo_T33/_test_再生しない/T1F/。境目ごとに --strict-g12 と同じ評価をして表で出す
   python3 demo_parts.py D1 --stills   # 静止画一覧も作る
 
 出力は _work/_demo_T33/<名前>/（Git に入らない）。--out で変える。
@@ -39,6 +41,7 @@ from pathlib import Path
 
 from PIL import Image
 
+import kinetic
 import kinetic_points
 import kinetic_trans
 import make_lyric_video
@@ -494,6 +497,122 @@ def t1(out_dir=None, stills=False):
     return made
 
 
+# --- 点滅を直した2本（strip_slam のシャッター・tiles_fall のマスを小さく）の「直す前／直した後」。同じ文・同じ時刻・同じ配置・同じ長さで、直したところだけが違う ---
+# 直す前は、直した値を差し替えて作る（SHUTTER から strip_slam を外す／TILES_FALL_N を (6, 9) に戻す）。描画の経路は本番と同じ
+
+import contextlib
+
+T1F_PARTS = {"slam": "strip_slam", "tiles": "tiles_fall"}
+
+
+@contextlib.contextmanager
+def _t1f_state(fixed):
+    """fixed=False は直す前の値（シャッターなし・マス 6〜9）。終わったら戻す"""
+    saved = (dict(kinetic_trans.SHUTTER), kinetic_trans.TILES_FALL_N, kinetic.TRANS_FLICKER_CHECK)
+    if not fixed:
+        kinetic_trans.SHUTTER = {k: v for k, v in kinetic_trans.SHUTTER.items() if k not in T1F_PARTS.values()}
+        kinetic_trans.TILES_FALL_N = (6, 9)
+        kinetic.TRANS_FLICKER_CHECK = False       # 直す前は、書き出しの前の点滅の検査（つなぎの中の往復）に掛かって書き出せない。比べるために外す（この道具の中だけ）
+    try:
+        yield
+    finally:
+        kinetic_trans.SHUTTER, kinetic_trans.TILES_FALL_N, kinetic.TRANS_FLICKER_CHECK = saved
+
+
+def _t1f_lines(n_rows, demo):
+    """デモ（demo=True）は 2 つの文を中央で交互に並べる（字が大きく中央にあって、点滅しやすい組み合わせ。直す前の違いが出る）。測定は T1 と同じ並び"""
+    if not demo:
+        return _t1_lines(n_rows)
+    out = []
+    for i in range(n_rows):
+        t0 = 0.5 + i * T1_ROW_SEC
+        out.append(((S4, S1)[i % 2], t0, t0 + T1_ROW_SEC, t0 + T1_ROW_SEC - 0.1))
+    return out
+
+
+def _t1f_direction(look_name, role, name, n_rows, seeds=None, demo=False):
+    base = {"role": role, "entrance": "cut", "tail": 60}
+    lines = {f"1-{n_rows}": dict(base)}
+    for i in range(1, n_rows):
+        lay = "center" if demo else T1_LAYOUTS[i % len(T1_LAYOUTS)]
+        lines[str(i + 1)] = {"layout": lay, "trans": name, "trans_sec": kinetic_trans.DEFAULT_SEC[name]}
+        if seeds and seeds.get(i + 1):
+            lines[str(i + 1)]["trans_seed"] = seeds[i + 1]
+    lines["1"] = {"layout": "center" if demo else T1_LAYOUTS[0]}
+    return {"look": look_name, "lines": lines}
+
+
+def _t1f_render(case, part, fixed, n_rows, look_tag, out_dir, root, work_name, seeds=None, check=True, demo=False):
+    name = T1F_PARTS[part]
+    lines = _t1f_lines(n_rows, demo)
+    look_name, role = T1_LOOKS[look_tag]
+    with _t1f_state(fixed):
+        if not check:
+            kinetic.TRANS_FLICKER_CHECK = False
+        return make_case(case, lines, lines[-1][2] + 1.0, _t1f_direction(look_name, role, name, n_rows, seeds, demo), out_dir=out_dir,
+                         root=root, work_name=work_name)
+
+
+# 記号 → (部品, 直した後か)。並びは混ぜてある（記号の順で前後が分からないように）
+T1F_SYMBOLS = {"直し確認_1_ア": ("slam", True), "直し確認_1_イ": ("slam", False),
+               "直し確認_2_ア": ("tiles", False), "直し確認_2_イ": ("tiles", True)}
+# 境目ごとの trans_seed（行番号 → 整数）。直す前に点滅の規則（3回/秒以上）に触れ、直した後に通る境目を選んである（見え方の違いが出る境目を見せるため。
+# 行の順に 2・3・4 行目の頭の境目）。空なら seed 0
+T1F_SEEDS = {"slam": {2: 3, 4: 4}, "tiles": {}}
+T1F_ROWS = 5          # デモの行数（境目は 4 つ）
+T1FM_ROWS = 25        # 測定用の行数（境目は 24。つなぎのパラメータは境目の番号で変わるので、いろいろな組み合わせを見る）
+
+
+def t1f(out_dir=None, stills=False):
+    out_dir = Path(out_dir or (DEMO_DIR / "T1_直し2本"))
+    out_dir.mkdir(parents=True, exist_ok=True)
+    made, table = [], []
+    for sym, (part, fixed) in T1F_SYMBOLS.items():
+        made.append(_t1f_render(sym, part, fixed, T1F_ROWS, "暗い地", out_dir, out_dir, sym, seeds=T1F_SEEDS[part], demo=True))
+        table.append(f"| {sym} | {T1F_PARTS[part]} | {'直した後' if fixed else '直す前'} |")
+    (out_dir / "_対応表_見せない.md").write_text(
+        "# 点滅を直した2本の対応表（ユーザーには見せない）\n\n同じ文・同じ時刻・同じ配置・同じ長さ（部品の標準の長さ）・暗い地・境目 4つ（全部同じ部品。中央に並べた2つの文を交互に）。直したところだけが違う。\n\n"
+        "- 境目の向き・本数は trans_seed で選んである（" + str(T1F_SEEDS) + "。行番号→seed。直す前の側で点滅の規則に触れ、直した後の側で通る境目を選んだ）。直す前の側は書き出しの前の点滅の検査（check_trans_flicker）を外して作った（検査に止められるため）。**直す前の動画は点滅の規則に触れる。人に見せるときは注意**\n"
+        "- strip_slam：直した後＝シャッター3分割（線形で平均）。直す前＝シャッターなし\n- tiles_fall：直した後＝マス 12〜16（120〜160px）。直す前＝マス 6〜9（213〜320px）\n\n"
+        "| ファイル | 部品 | 状態 |\n|---|---|---|\n" + "\n".join(table) + "\n", encoding="utf-8")
+    return made
+
+
+def t1fm(out_dir=None, stills=False):
+    """測定用。25行（境目 24）× 2部品 × 前後 × 暗い地・白地 の8本を書き出し、境目ごと（境目の前後 0.4秒を含む）に 360×480 の12窓の1秒あたり最大回数を
+    --strict-g12 と同じ評価で出す。境目の番号＝行番号＝つなぎのパラメータ（本数・向き）の種。表は 測定結果.md と 測定結果.json に書く"""
+    import measure_flicker
+    out_dir = Path(out_dir or (DEMO_DIR / "_test_再生しない" / "T1F"))
+    out_dir.mkdir(parents=True, exist_ok=True)
+    made, cols, data = [], [], {}
+    for part in T1F_PARTS:
+        for look_tag in T1_LOOKS:
+            for fixed in (False, True):
+                tag = f"M_{part}_{look_tag}_{'後' if fixed else '前'}"
+                mp4 = out_dir / f"{tag}.mp4"
+                if not mp4.exists():
+                    _t1f_render(tag, part, fixed, T1FM_ROWS, look_tag, out_dir, out_dir, tag, check=False)
+                made.append(mp4)
+                sec = kinetic_trans.DEFAULT_SEC[T1F_PARTS[part]]
+                per = {}
+                for k in range(1, T1FM_ROWS):
+                    t0 = 0.5 + k * T1_ROW_SEC
+                    s_ = measure_flicker.measure_video(mp4, max(t0 - 0.4, 0), t0 + sec + 0.4, strict_g12=True)["summary"]
+                    per[k] = [s_["g12_warn"]["max_events_1s"], s_["g12_warn"]["worst_window"], s_["worst_max_events_1s"]]
+                data[tag] = per
+                cols.append(tag)
+    import json as _json
+    (out_dir / "測定結果.json").write_text(_json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    lines = ["| 境目 | " + " | ".join(c[2:] for c in cols) + " |", "|---|" + "---|" * len(cols)]
+    for k in range(1, T1FM_ROWS):
+        lines.append(f"| {k} | " + " | ".join(str(data[c][k][0]) for c in cols) + " |")
+    lines.append("| 最大 | " + " | ".join(str(max(v[0] for v in data[c].values())) for c in cols) + " |")
+    text = "\n".join(lines)
+    (out_dir / "測定結果.md").write_text("# T1F-M 測定（境目ごと、境目の前後 0.4秒を含む。360×480 の12窓の1秒あたり最大回数）\n\n" + text + "\n", encoding="utf-8")
+    print(text)
+    return made
+
+
 # --- 送られた行の終わり方（T39 回1）。汎用の文だけ。見出しは記号だけ。記号と値の対応は _対応表_見せない.md に書く ---
 
 T39_ROOT = WORK_DIR / "_demo_T38" / "T39"
@@ -659,9 +778,11 @@ def k3(out_dir=None, stills=False):
 
 def main():
     ap = argparse.ArgumentParser(description="部品のデモ動画を作る（本番と同じ描画の経路）")
-    ap.add_argument("demo", choices=["D1", "D2", "D1o", "D2o", "D3", "D3R", "D4", "D5", "D6", "D6-N", "D6-P", "C1", "C2", "K1", "K2", "K3", "T1"])
+    ap.add_argument("demo", choices=["D1", "D2", "D1o", "D2o", "D3", "D3R", "D4", "D5", "D6", "D6-N", "D6-P", "C1", "C2", "K1", "K2", "K3", "T1", "T1F", "T1F-M"])
     ap.add_argument("--out", help="出力先（既定: _work/_demo_T33/<名前>/。D6-N・D6-P は _work/_demo_T33/_test_再生しない/<名前>/）")
     ap.add_argument("--stills", action="store_true", help="静止画一覧も作る")
+    ap.add_argument("--no-trans-check", action="store_true",
+                    help="測定・比較用。書き出しの前のつなぎの点滅の検査（kinetic.check_trans_flicker）を外す。デモ・測定の道具の中だけ（本番の CLI・GUI・direction からは外せない）")
     ap.add_argument("--unsafe-flicker-demo", action="store_true",
                     help="試験用。字数の増減の速さの規則（点滅の防御）を外して D6-N（わざと点滅させた見本）を作る。人に見せない・再生しない。"
                          "本番の CLI・GUI・direction からは指定できない（この道具の中だけ）")
@@ -672,8 +793,10 @@ def main():
         ap.error("--unsafe-flicker-demo は D6-N だけに使えます")
     if args.unsafe_flicker_demo:
         kinetic_points.UNSAFE_SKIP_TRACK_RULES = True
+    if args.no_trans_check:
+        kinetic.TRANS_FLICKER_CHECK = False
     for p in {"D1": d1, "D2": d2, "D1o": d1o, "D2o": d2o, "D3": d3, "D3R": d3r, "D4": d4, "D5": d5, "D6": d6,
-              "D6-N": d6n, "D6-P": d6p, "C1": c1, "C2": c2, "K1": k1, "K2": k2, "K3": k3, "T1": t1}[args.demo](args.out, args.stills):
+              "D6-N": d6n, "D6-P": d6p, "C1": c1, "C2": c2, "K1": k1, "K2": k2, "K3": k3, "T1": t1, "T1F": t1f, "T1F-M": t1fm}[args.demo](args.out, args.stills):
         print(f"[DEMO] {p}")
 
 

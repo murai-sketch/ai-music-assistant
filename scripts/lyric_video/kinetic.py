@@ -184,6 +184,8 @@ TRANS_GAP_SEC = 0.06
 TRANS_MIN_CUT_SEC = 0.5
 TRANS_SEED = 0       # つなぎのパラメータの種（kinetic_points._crc に渡す。境目の番号は行番号）
 TRANS_READ_MIN_SEC = 1.0     # つなぎのあと、歌い終わりまでに読める区間の下限
+TRANS_FLICKER_CHECK = True   # 書き出しの前に、つなぎ1回ごとの明暗の往復を検査する（check_trans_flicker）。測定用の道具（デモ・測定）だけが False にする（本番の CLI・GUI・direction からは外せない）
+TRANS_FLICKER_PRE_SEC = 0.4  # 検査で、つなぎの前後に足す静止の秒数（A を前に、B を後ろに。点滅の検査器の測定台と同じ）
 MIN_BG_SWITCH_GAP = 0.5
 GAP_FOR_REST = 1.2  # これ以上の無歌詞区間は「間」として背景を画像に戻す
 
@@ -4956,7 +4958,7 @@ class KineticRenderer:
                 self._trans_notes.append(f"行{c['index']}：trans の長さ {c.get('trans_sec', kinetic_trans.DEFAULT_SEC[c['trans']])} 秒は範囲の外なので {sec:.3f} 秒に収めた"
                                          f"（{kinetic_trans.SEC_MIN}〜min({kinetic_trans.SEC_MAX}, 行の長さ × {kinetic_trans.CUT_RATIO})）")
             self._trans_recs.append({"j": j, "name": c["trans"], "sec": sec, "clipped": clipped, "t0": c["start"], "t1": c["start"] + sec,
-                                     "params": kinetic_trans.params(c["trans"], TRANS_SEED, c["index"], VIDEO_SIZE),
+                                     "params": kinetic_trans.params(c["trans"], TRANS_SEED + int(c.get("trans_seed", 0)), c["index"], VIDEO_SIZE),
                                      "ctx": self._trans_ctx(j)})
             # 置き換え：前の行は退場なし（swap）、今の行は入りなし（cut）。_Cut の cut を新しい dict に差し替える（plan の dict は変えない）
             self.cuts[j - 1].cut = dict(self.cuts[j - 1].cut, exit="swap")
@@ -5035,7 +5037,52 @@ class KineticRenderer:
         if not p > 0:
             return A.copy()
         B = self._frame_core(t)
-        return kinetic_trans.blend(r["name"], A, B, p, r["params"], r["ctx"])
+        return kinetic_trans.blend(r["name"], A, B, p, r["params"], r["ctx"], dp=1.0 / (FPS * r["sec"]))
+
+    def check_trans_flicker(self, t_start=None, t_end=None):
+        """書き出しの前の検査：つなぎ1回ごとに、A を TRANS_FLICKER_PRE_SEC 秒 → つなぎの全フレーム → B を TRANS_FLICKER_PRE_SEC 秒 の並びを、書き出し後の検査器
+        （measure_flicker の FlickerMeter。--strict-g12 と同じ評価＝画面全体・540×960 の9窓・360×480 の12窓）に通す。
+        360×480 の12窓か合否の窓のどれかで 1秒に 3 回以上の激しい明暗の変化があれば LookError で止める（どの行の何のつなぎか、何回／秒かを書く）。2 回は look_report の注に出す。
+        つなぎの途中の画は本番と同じ blend（シャッター込み）で描く。B はつなぎが終わる時刻の画で固定する（測定台と同じ）。
+        「1回の転換の中の往復」は MIN_FLASH_GAP（切り替えの間隔）の検査には掛からないので、ここで見る。t_start・t_end を渡すと、その区間にかかるつなぎだけを見る"""
+        if not self._trans_recs or not TRANS_FLICKER_CHECK:
+            return []
+        import measure_flicker as mf
+        from look import LookError
+
+        notes = []
+        for r in self._trans_recs:
+            if t_start is not None and r["t1"] < t_start - 1e-9:
+                continue
+            if t_end is not None and r["t0"] > t_end + 1e-9:
+                continue
+            if not self._trans_ok_now(r):
+                continue
+            A = self._trans_A(r)
+            B = self._frame_core(r["t1"])
+            row_a, row_b = mf.window_means(mf.small_from_frame(np.asarray(A))), mf.window_means(mf.small_from_frame(np.asarray(B)))
+            m = mf.FlickerMeter(FPS, strict_g12=True)
+            m.rows += [row_a] * int(round(TRANS_FLICKER_PRE_SEC * FPS))
+            k = int(math.ceil(r["t0"] * FPS - 1e-9))
+            while k / FPS < r["t1"] - 1e-9:
+                p = round((k / FPS - r["t0"]) / r["sec"], 9)
+                im = A if not p > 0 else kinetic_trans.blend(r["name"], A, B, p, r["params"], r["ctx"], dp=1.0 / (FPS * r["sec"]))
+                m.add(np.asarray(im))
+                k += 1
+            m.rows += [row_b] * int(round(TRANS_FLICKER_PRE_SEC * FPS))
+            s = m.result()["summary"]
+            g = s["g12_warn"]
+            worst = max(g["max_events_1s"], s["worst_max_events_1s"])
+            row = self.plan[r["j"]]["index"]
+            where = g["worst_window"] if g["max_events_1s"] >= s["worst_max_events_1s"] else s["worst_window"]
+            if worst >= mf.FAIL_N:
+                raise LookError(f"direction: 行{row} の trans '{r['name']}'（{r['t0']:.2f} 秒）は、つなぎの中で窓（{where}）の明るさが 1秒に {worst} 回以上、大きく往復します"
+                                f"（点滅の規則：3回/秒以上は出さない。360×480 の窓で測っています）。行の項目 trans_seed を変えて向き・本数を引き直すか、別のつなぎにしてください。止めました")
+            if worst >= mf.WARN_N:
+                notes.append(f"行{row}：trans '{r['name']}' はつなぎの中で窓（{where}）の明るさが 1秒に {worst} 回往復する（警告。3回で止める）")
+        self._trans_release()
+        self._trans_notes.extend(n for n in notes if n not in self._trans_notes)
+        return notes
 
     def trans_report_lines(self):
         """look_report に足す節（つなぎがあるときだけ）。歌詞は書かない"""
@@ -5172,6 +5219,7 @@ def render_kinetic(image_path, audio_path, plan, beats, style, output_path, prog
     # 部分書き出しは、描く区間のフレームだけ点の層を走査する（全編の書き出しは全区間。T35 R0-12）
     renderer = KineticRenderer(image_path, plan, beats, style, duration=song_duration, backgrounds=backgrounds, look=look,
                                scan_range=(t0, t1) if partial else None)
+    renderer.check_trans_flicker(t0 if partial else None, t1 if partial else None)    # つなぎの中の明暗の往復（書き出しの前に止める）
     if renderer.themed and (look or {}).get("direction") and (look or {}).get("cache_dir"):
         renderer.write_look_report(look["cache_dir"], part=partial)   # 部分書き出しは別ファイル（全編の報告を部分区間の値で上書きしない）
     if (look or {}).get("cache_dir"):
@@ -5536,6 +5584,8 @@ def apply_direction(plan, direction, vdefaults, alignment=None, words=None, use_
             c["trans"] = it["trans"]             # その行の頭の境目に掛ける場面のつなぎ（書いた行だけプランに入れる）。パラメータは描画時に _crc から決める
             if it.get("trans_sec") is not None:
                 c["trans_sec"] = float(it["trans_sec"])
+            if it.get("trans_seed") is not None:
+                c["trans_seed"] = int(it["trans_seed"])      # つなぎの向き・本数などの引き直し（書いた行だけプランに入れる。PLAN_VERSION は上げない）
 
         # --- 段3：衝撃の段階（slam）。impacts のある曲だけ。無ければ今までの slam
         if entrance == "slam" and impacts is not None:

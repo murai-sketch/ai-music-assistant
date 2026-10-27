@@ -370,6 +370,7 @@ class Meter:
             off = copy.deepcopy(self.plan)
             off[j].pop("trans", None)
             off[j].pop("trans_sec", None)
+            off[j].pop("trans_seed", None)
             try:
                 with contextlib.redirect_stdout(io.StringIO()):
                     ra, rb = self.renderer(on), self.renderer(off)

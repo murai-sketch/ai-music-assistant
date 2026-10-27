@@ -83,7 +83,7 @@ _TRANS_NOTES = {
     "slice_shift": "短冊状に切って左右（上下）へずらす",
     "cell_feed": "升目送り：マスを読み順（縦書きなら右の列から下へ）に1マスずつ送る。checker は市松の波で読み順ではない",
     "rule_wipe": "罫線ワイプ：行ごとに左（右）から1行ずつ送る。blinds は帯が同時に開く",
-    "strip_slam": "短冊スラム：短冊が1本ずつ落ちて弾んで着地する。slice_shift は左右へずらす",
+    "strip_slam": "短冊スラム：短冊が1本ずつ落ちて弾んで着地する。slice_shift は左右へずらす。速く落ちる短冊が窓の明暗を1フレームおきに往復させるので、シャッター3分割（kinetic_trans.SHUTTER。線形で平均）を掛けている",
     "wipe_diagonal": "斜めの帯が通過して入れ替わる。slash（退場）は字を線で切る。これは画面を面で覆う",
     "wipe_clock": "中心から角度が回る（扇形）",
     "iris": "円が開く（中心をずらせる）。縁に差し色の輪",
@@ -91,7 +91,7 @@ _TRANS_NOTES = {
     "zoom_through": "前の面が手前へ抜け、新しい面が奥から来る",
     "spin_out": "前の面が回りながら小さくなって抜ける",
     "whip": "速い横ぶれ（残像のぼけ）で替わる。明るさの変化が大きい部類として、前の切り替えから kinetic.MIN_FLASH_GAP 以上空ける",
-    "tiles_fall": "タイルに割れて落ちて替わる",
+    "tiles_fall": "タイルに割れて落ちて替わる。マスは 120〜160px（12〜16 分割。大きいマスは落ちる暗い破片が明るい面を1フレームおきに覆って点滅になる）",
     "pixelate": "モザイクが粗くなって、戻ったら替わっている",
     "cube": "立方体が1面転がる（縦の帯を拡縮して遠近をつける。最も重い部品）",
 }
@@ -504,7 +504,7 @@ def verify():
         if n != "duotone" and kinetic_bg.pattern_mask(n, 0.0, 0.0, 0) is None:
             bad.append(f"bg '{n}' が kinetic_bg.pattern_mask で None を返します（模様の実体がありません）")
     # direction の項目の置き場（look.py の許可リストが表から作られていること）
-    for k_ in ("trans", "trans_sec"):
+    for k_ in ("trans", "trans_sec", "trans_seed"):
         if k_ not in look.LINE_ITEM_KEYS:
             bad.append(f"direction の行の項目 {k_} が look.LINE_ITEM_KEYS にありません")
     for group, keys, label in (("item", look.LINE_ITEM_KEYS, "look.LINE_ITEM_KEYS"),
