@@ -25,6 +25,8 @@ demo_parts.py
   python3 demo_parts.py T1            # 場面のつなぎ（カット間の転換）。段ごと（第1段12・第2段4・第3段6）× 暗い地・白地 × 長さ3通り（候補A〜C）。置き場は _work/_demo_T33/T1/。値と記号の対応は T1/_対応表_見せない.md
   python3 demo_parts.py T1F           # 点滅を直した2本（strip_slam・tiles_fall）の「直す前／直した後」。各2本、記号だけ。置き場は _work/_demo_T33/T1_直し2本/。値と記号の対応は _対応表_見せない.md
   python3 demo_parts.py T1F-M         # 同じ2本の点滅の測定用（境目24か所×前後×暗い地・白地。人に見せない）。置き場は _work/_demo_T33/_test_再生しない/T1F/。境目ごとに --strict-g12 と同じ評価をして表で出す
+  python3 demo_parts.py T2            # 構図の原理7つ（板・格子・区画・巨大な字・散らし・道・版面）× 意匠 × 暗い地・白地。原理ごとに1本（意匠を行ごとに順に見せる）と、同じ文・同じ時刻の center を左に並べた等倍版。
+                                      # あわせて、格子の意匠×升目送り（つなぎ）と、境目の小さな空き（前の行の面を延ばす）の各1本。置き場は _work/_demo_T33/T2/。値と記号の対応は T2/_対応表_見せない.md
   python3 demo_parts.py D1 --stills   # 静止画一覧も作る
 
 出力は _work/_demo_T33/<名前>/（Git に入らない）。--out で変える。
@@ -42,6 +44,7 @@ from pathlib import Path
 from PIL import Image
 
 import kinetic
+import kinetic_layout
 import kinetic_points
 import kinetic_trans
 import make_lyric_video
@@ -776,9 +779,130 @@ def k3(out_dir=None, stills=False):
     return made
 
 
+# --- 構図の原理（kinetic_layout）のデモ。汎用の文だけ（S1・S2・S6。足さない）。1本の動画に、1つの原理の意匠を行ごとに順に見せる。記号だけを見せ、対応は _対応表_見せない.md ---
+# 「使ったときの見え方を見てもらう材料」であって、部品を選別する試験ではない（判定はユーザーが決める）。
+# 数字を含む文が無いので、big_char の numeral は先頭の字を大きくする（意匠の定義どおり。描画器が注に出す）
+
+T2_ROW_SEC = 2.4
+T2_TEXTS = [("S1", S1), ("S2", S2), ("S6", S6)]
+T2_SYMS = dict(zip(kinetic_layout.PRINCIPLES, "ABCDEFG"))
+
+
+def _t2_try(case, principle, design, text_names, look_name, role, out_dir):
+    """1つの意匠を、文を順に替えて試し、描ける最初の文で作る（長い文が縦の枠に収まらないなど、止まった理由は表に残す）。戻り値 (mp4, 文の名前, 止まった理由の一覧)"""
+    stops = []
+    for nm, txt in T2_TEXTS:
+        if text_names and nm not in text_names:
+            continue
+        lines = [(txt, 0.5, 0.5 + T2_ROW_SEC, 0.5 + T2_ROW_SEC - 0.1)]
+        item = {"role": role, "entrance": "cut", "tail": 60, "layout": principle, principle: design}
+        try:
+            p = make_case(case, lines, lines[0][2] + 1.0, {"look": look_name, "lines": {"1": item}}, out_dir=out_dir, root=out_dir, work_name=case)
+            return p, nm, stops
+        except SystemExit:
+            stops.append(nm)
+    return None, None, stops
+
+
+def _t2_series(sym, principle, look_tag, out_dir, table):
+    """原理 principle の意匠を、1行ずつ順に見せる1本（と、同じ文・同じ時刻の center を並べた版）。文は意匠ごとに、描ける最初のものを選んで固定する"""
+    look_name, role = T1_LOOKS[look_tag]
+    designs = kinetic_layout.design_names(principle)
+    picked = []
+    for i, dn in enumerate(designs):
+        order = [T2_TEXTS[(i + k) % len(T2_TEXTS)][0] for k in range(len(T2_TEXTS))]
+        probe = f"T2probe_{principle}_{dn}_{look_tag}"
+        chosen, stops = None, []
+        for nm in order:
+            p, got, st = _t2_try(probe, principle, dn, [nm], look_name, role, out_dir / "_probe")
+            if p is not None:
+                chosen = nm
+                break
+            stops += st
+        picked.append((dn, chosen, stops))
+    usable = [(dn, nm) for dn, nm, _s in picked if nm]
+    for dn, nm, st in picked:
+        if not nm:
+            table.append(f"| {sym}（{look_tag}）の意匠 {dn} | 作れなかった（S1・S2・S6 のどれも止まった） | |")
+    if not usable:
+        return []
+    txt = dict(T2_TEXTS)
+    lines = []
+    for i, (dn, nm) in enumerate(usable):
+        t0 = 0.5 + i * T2_ROW_SEC
+        lines.append((txt[nm], t0, t0 + T2_ROW_SEC, t0 + T2_ROW_SEC - 0.1))
+    base = {"role": role, "entrance": "cut", "tail": 60}
+    dir_new = {"look": look_name, "lines": {str(i + 1): dict(base, layout=principle, **{principle: dn}) for i, (dn, _n) in enumerate(usable)}}
+    dir_old = {"look": look_name, "lines": {f"1-{len(usable)}": dict(base, layout="center")}}
+    dur = lines[-1][2] + 1.0
+    case = f"T2_{sym}_{look_tag}"
+    new = make_case(case, lines, dur, dir_new, out_dir=out_dir, root=out_dir, work_name=case)
+    old = make_case(case + "_center", lines, dur, dir_old, out_dir=out_dir / "_center", root=out_dir, work_name=case + "_center")
+    side = out_dir / f"T2_{sym}_{look_tag}_並べ.mp4"
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(old), "-i", str(new), "-filter_complex", "[0:v][1:v]hstack=inputs=2[v]",
+                    "-map", "[v]", "-map", "1:a?", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20", "-c:a", "aac", str(side)], check=True)
+    for i, (dn, nm) in enumerate(usable):
+        table.append(f"| {case} | 行{i + 1}（{0.5 + i * T2_ROW_SEC:.1f}秒〜） | {principle}/{dn} | {nm} |")
+    return [new, side]
+
+
+def _t2_cell_feed(look_tag, out_dir, table):
+    """格子の意匠を、升目送り（つなぎ）で次の行へ送る1本。行は切れ目なく並べる。格子と升目送りが組で効くかを見るためのもの"""
+    look_name, role = T1_LOOKS[look_tag]
+    designs = ["genkou", "mass", "genkou_tate", "keisen"]
+    texts = [S2, S1, S4, S2]
+    lines = []
+    for i, tx in enumerate(texts):
+        t0 = 0.5 + i * T1_ROW_SEC
+        lines.append((tx, t0, t0 + T1_ROW_SEC, t0 + T1_ROW_SEC - 0.1))
+    base = {"role": role, "entrance": "cut", "tail": 60}
+    d = {"look": look_name, "lines": {}}
+    for i, dn in enumerate(designs):
+        it = dict(base, layout="cell", cell=dn)
+        if i > 0:
+            it["trans"] = "cell_feed"
+        d["lines"][str(i + 1)] = it
+    case = f"T2_H_{look_tag}"
+    p = make_case(case, lines, lines[-1][2] + 1.0, d, out_dir=out_dir, root=out_dir, work_name=case)
+    table.append(f"| {case} | 行1〜4 | cell/{'・'.join(designs)}（行2〜4の頭の境目に cell_feed） | S2・S1・S4・S2 |")
+    return [p]
+
+
+def _t2_gap(look_tag, out_dir, table):
+    """境目に小さな空き（0.03 秒）のある2行。前の行の面を空きのあいだ延ばす（面だけが消えて戻らない）"""
+    look_name, role = T1_LOOKS[look_tag]
+    lines = [(S1, 0.5, 2.9, 2.8), (S4, 2.93, 5.33, 5.23), (S2, 5.36, 7.76, 7.66)]
+    base = {"role": role, "entrance": "cut", "tail": 60}
+    d = {"look": look_name, "lines": {"1": dict(base, layout="plate", plate="fuda"), "2": dict(base, layout="plate", plate="nifuda"),
+                                      "3": dict(base, layout="cell", cell="genkou")}}
+    case = f"T2_I_{look_tag}"
+    p = make_case(case, lines, 8.76, d, out_dir=out_dir, root=out_dir, work_name=case)
+    table.append(f"| {case} | 行1→2→3 の境目（空き 0.03 秒） | plate/fuda → plate/nifuda → cell/genkou | S1・S4・S2 |")
+    return [p]
+
+
+def t2(out_dir=None, stills=False):
+    """構図の原理7つのデモ。原理ごとに記号（A〜G）、格子×升目送りは H、境目の空きは I。暗い地・白地。置き場 _work/_demo_T33/T2/"""
+    out_dir = Path(out_dir or (DEMO_DIR / "T2"))
+    out_dir.mkdir(parents=True, exist_ok=True)
+    made, table = [], []
+    for look_tag in T1_LOOKS:
+        for principle, sym in T2_SYMS.items():
+            made += _t2_series(sym, principle, look_tag, out_dir, table)
+        made += _t2_cell_feed(look_tag, out_dir, table)
+        made += _t2_gap(look_tag, out_dir, table)
+    (out_dir / "_対応表_見せない.md").write_text(
+        "# T2 の対応表（ユーザーには見せない）\n\n構図の原理ごとに記号（A〜G）。1本の動画に、意匠を行ごとに順に見せる。"
+        "「_並べ」は、左が同じ文・同じ時刻の center、右が新しい構図（等倍。2160×1920）。H は格子の意匠×升目送り、I は境目の空き（0.03 秒）。\n\n"
+        "原理の記号：" + "、".join(f"{v}＝{k}" for k, v in T2_SYMS.items()) + "\n\n"
+        "文は S1・S2・S6 のうち、その意匠で描ける最初のもの（長い文は縦の枠に収まらないなどで止まることがある）。数字を含む文は無いので、big_char/numeral は先頭の字を大きくする。\n\n"
+        "| ファイル | 行 | 意匠 | 文 |\n|---|---|---|---|\n" + "\n".join(table) + "\n", encoding="utf-8")
+    return made
+
+
 def main():
     ap = argparse.ArgumentParser(description="部品のデモ動画を作る（本番と同じ描画の経路）")
-    ap.add_argument("demo", choices=["D1", "D2", "D1o", "D2o", "D3", "D3R", "D4", "D5", "D6", "D6-N", "D6-P", "C1", "C2", "K1", "K2", "K3", "T1", "T1F", "T1F-M"])
+    ap.add_argument("demo", choices=["D1", "D2", "D1o", "D2o", "D3", "D3R", "D4", "D5", "D6", "D6-N", "D6-P", "C1", "C2", "K1", "K2", "K3", "T1", "T1F", "T1F-M", "T2"])
     ap.add_argument("--out", help="出力先（既定: _work/_demo_T33/<名前>/。D6-N・D6-P は _work/_demo_T33/_test_再生しない/<名前>/）")
     ap.add_argument("--stills", action="store_true", help="静止画一覧も作る")
     ap.add_argument("--no-trans-check", action="store_true",
@@ -796,7 +920,7 @@ def main():
     if args.no_trans_check:
         kinetic.TRANS_FLICKER_CHECK = False
     for p in {"D1": d1, "D2": d2, "D1o": d1o, "D2o": d2o, "D3": d3, "D3R": d3r, "D4": d4, "D5": d5, "D6": d6,
-              "D6-N": d6n, "D6-P": d6p, "C1": c1, "C2": c2, "K1": k1, "K2": k2, "K3": k3, "T1": t1, "T1F": t1f, "T1F-M": t1fm}[args.demo](args.out, args.stills):
+              "D6-N": d6n, "D6-P": d6p, "C1": c1, "C2": c2, "K1": k1, "K2": k2, "K3": k3, "T1": t1, "T1F": t1f, "T1F-M": t1fm, "T2": t2}[args.demo](args.out, args.stills):
         print(f"[DEMO] {p}")
 
 

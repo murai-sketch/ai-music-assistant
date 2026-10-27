@@ -23,6 +23,8 @@
 境目に掛かる群（trans）は行の項目ではないので、別の測り方をする（measure_trans）：①つなぎを掛けられる境目（掛ける条件を満たす。プランで既に使っている境目 → 仮付けできる境目の順）を選ぶ
 ②その境目に trans を付けた画と、付けない画を、転換の 25%・50%・75% の時刻で描いて差を取る ③出す値は読み字の群と同じ3つ（見える・はっきり・maxΔ）。
 つなぎは背景の道に依存しないので、テーマ付きの曲（direction のある曲）なら測れる。direction の無い曲には掛からない（つなぎは direction で名指しした行だけ）ので「測れない」と理由を出す。
+構図の原理（layout 群の plate・cell・zone・big_char・strew・path・page と、design 群の「原理/意匠」）は direction のあるテーマ付きの曲だけで測る：行を center にした画（なし）と、原理と意匠を付けた画（あり）を比べる
+（原理だけを指すときは意匠の先頭の1つ。縦組みの意匠は、本番と同じ道 kinetic.arrange_vertical で段と大きさを決めてから描く）。その曲の safe_area などの検査が止める行は「測れない」と理由を出す。
 背景カメラ・背景の模様は背景画像に掛かるので、<背景画像> には模様のある画像を渡す（なめらかな画像だと差が小さく出る）。"""
 import argparse
 import contextlib
@@ -39,6 +41,7 @@ import numpy as np
 
 import kinetic
 import kinetic_fx
+import kinetic_layout
 import kinetic_parts
 from styles import DEFAULT_STYLE, get_style
 
@@ -145,6 +148,16 @@ class Meter:
 
     def apply(self, group, name, cut, on):
         """cut に部品を付ける／外す（on=False は「なし」の値）。付けられない部品は None を返す"""
+        if group in ("layout", "design") and (group == "design" or name in kinetic_layout.PRINCIPLES):
+            # 構図の原理（原理だけを測るときは、意匠の先頭の1つを付ける）。「なし」は center。縦組みの意匠の段・大きさは finish_layout が決める
+            if on:
+                pr, dn = name.split("/", 1) if group == "design" else (name, kinetic_layout.design_names(name)[0])
+                cut["layout"], cut["layout_design"] = pr, dn
+            else:
+                cut["layout"] = "center"
+                cut.pop("layout_design", None)
+                cut.pop("vertical_typeset", None)
+            return cut
         if group == "treat":
             if name in ("grain", "misregister", "long_shadow"):
                 cut["texture"] = name if on else None
@@ -173,7 +186,24 @@ class Meter:
             return None
         return cut
 
+    def finish_layout(self, plan):
+        """構図の原理の仮付けのあと：縦組みの意匠の行に、本番と同じ道（kinetic.arrange_vertical）で段の切り方と大きさを決める"""
+        import look
+
+        marked = [c for c in plan if c.get("layout_design") and kinetic_layout.vertical_box(c["layout"], c["layout_design"]) is not None]
+        if not marked:
+            return
+        for c in marked:
+            c["vertical_typeset"] = "vert"
+        direction = self.rt.get("direction_data")
+        theme = self.rt.get("theme")
+        kinetic.arrange_vertical(plan, direction, theme, look.voice_defaults(direction, theme))
+
     def uses(self, group, name, cut):
+        if group == "design":
+            return f"{cut.get('layout')}/{cut.get('layout_design')}" == name
+        if group == "layout" and name in kinetic_layout.PRINCIPLES:
+            return cut.get("layout") == name
         if group == "treat" and name in ("emphasis", "koma"):
             return bool(cut.get(name))
         if group == "treat":
@@ -225,8 +255,10 @@ class Meter:
         need = 1.5 if group in ("exit", "hold") else 1.0
         if c["end"] - c["start"] < need:
             return False, f"行の長さが {need} 秒未満"
-        if c.get("vertical_typeset") or c.get("layout") == "vertical":
+        if (c.get("vertical_typeset") or c.get("layout") == "vertical") and group not in ("layout", "design"):
             return False, "縦組みの行"
+        if group in ("layout", "design") and (c.get("vertical_typeset") or c.get("layout") == "vertical"):
+            return False, "縦組みの行（段が縦用に組んである）"
         if c.get("entrance") == "karaoke":
             return False, "karaoke の行"
         if group == "cam" or (group == "bg" and name == "duotone"):
@@ -236,6 +268,9 @@ class Meter:
         elif (group == "treat" and name == "long_shadow") or group == "bg":
             if c["bg"] == "image" or c.get("decor") is not None:
                 return False, "背景が単色で装飾が無い行ではない"
+        if group == "design" or (group == "layout" and name in kinetic_layout.PRINCIPLES):
+            if c.get("layout") not in ("center", name.split("/", 1)[0]):
+                return False, "構図が center の行ではない"
         if group == "treat" and name == "koma" and not kinetic.ENTRANCE_FRAMES.get(c.get("entrance"), 0):
             return False, "入りの動きが無い行（コマ打ちは入りの動きを刻む。cut は動かない）"
         if group == "decor" and name == "kanji" and not any(kinetic_fx._is_kanji(ch) for ch in c["text"]):
@@ -282,6 +317,11 @@ class Meter:
             return "skip", f"{label}: 測れない（間奏の効果。間奏の区間で測る必要がある）"
         if self.themed and group in BACKGROUND_GROUPS:
             return "skip", f"{label}: 測れない（テーマ付きの曲の背景は単色で、{group} は画に出ない）"
+        if group in ("layout", "design") and (group == "design" or name in kinetic_layout.PRINCIPLES):
+            if (self.rt or {}).get("direction_data") is None:
+                return "skip", f"{label}: 測れない（direction の無い曲には出ない。構図の原理は direction の行の項目 layout で名指ししたときだけ）"
+            if not self.themed:
+                return "skip", f"{label}: 測れない（テーマの無い direction。測るのはテーマ付きの道）"
         cands, why = self.pick_cuts(group, name)
         if not cands:
             return "skip", f"{label}: 測れない（この曲に、測れる行が無い。満たさなかった条件：{why}）"
@@ -298,6 +338,13 @@ class Meter:
                 self.apply(group, name, on[i], True)
                 self.apply(group, name, off[i], False)
             vals = []
+            if group in ("layout", "design"):
+                try:
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        self.finish_layout(on)
+                except look.LookError as e:
+                    stopped.append(f"#{cut['index']}: {str(e)[:60]}")
+                    continue
             try:
                 with contextlib.redirect_stdout(io.StringIO()):     # 描画器の注記（書体・延長など）は出さない
                     ra, rb = self.renderer(on), self.renderer(off)
