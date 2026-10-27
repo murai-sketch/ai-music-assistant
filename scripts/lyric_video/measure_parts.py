@@ -343,6 +343,8 @@ class Meter:
                 reason = "前の行が exit を名指ししている"
             elif c.get("flash"):
                 reason = "着地の白と同じ境目"
+            elif c.get("entrance") in kinetic_parts.TRANS_STOP_ENTRANCES:
+                reason = "入りが neon・stamp・scatter（つなぎで置き換わらない）"
             if reason:
                 why[reason] = why.get(reason, 0) + 1
             elif c.get("trans") == name:

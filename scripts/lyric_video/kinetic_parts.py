@@ -227,6 +227,25 @@ def entrance_names(direction=False):
     return names("enter", direction) + alias
 
 
+# --- つなぎが置き換えるもの（**定義はここ1か所**。描画器 kinetic._trans_prepare と台帳 kinetic.parts_used の両方がこれを呼ぶ）---
+# つなぎは「前の行の退場」と「今の行の入りの動き」を置き換える（前の行は退場なし＝swap、今の行は入りなし＝cut）。
+# 入りの名前のうち、入りの動きではない振る舞いも持つものは、置き換えの効き方が違う：
+#   TRANS_KEEP_ENTRANCES：入りの動きを持たない（karaoke＝歌い進みの点灯／erase＝退場の別名）。**入りは置き換えず、そのまま残す**（点灯・行末の消え方は変わらない）
+#   TRANS_STOP_ENTRANCES：行を組むときに決まる状態（neon＝光の組み方／stamp＝傾きと枠／scatter＝字の並び）が、入りを cut に替えても残る。
+#       置き換えが効かない（効いたふりになる）ので、direction の段階で止める（行番号つき）
+#   それ以外（slam・mask・float など、時間で動くだけの入り）：入りの動きを cut に置き換える。転換より長い入り（mask・float）は丸ごと無くなる
+TRANS_KEEP_ENTRANCES = ("karaoke", "erase")
+TRANS_STOP_ENTRANCES = ("neon", "stamp", "scatter")
+
+
+def trans_replacement(prev_cut, cur_cut):
+    """つなぎが置き換える欄。戻り値 (前の行に上書きする欄の dict, 今の行に上書きする欄の dict)。
+    描画器は _Cut の cut に、台帳は collect_used に渡すプランの写しに、**同じこの dict** を当てる（別々に書き換えない）。
+    入りの動きを置き換える行（TRANS_KEEP の名前以外）は、entrance と motion の両方を cut にする（プランでは entrance == motion。motion は台帳の数え方の側の欄）"""
+    cur = {} if cur_cut.get("entrance") in TRANS_KEEP_ENTRANCES else {"entrance": "cut", "motion": "cut"}
+    return {"exit": "swap"}, cur
+
+
 def info(group, name):
     """部品の項目。群・名前が無ければ None（例外は投げない）"""
     return PARTS.get(group, {}).get(name)
@@ -507,6 +526,24 @@ def verify():
     for k_ in ("trans", "trans_sec", "trans_seed"):
         if k_ not in look.LINE_ITEM_KEYS:
             bad.append(f"direction の行の項目 {k_} が look.LINE_ITEM_KEYS にありません")
+    # つなぎの置き換え（trans_replacement）：台帳に渡すプランの写しに同じ dict を当てて数える。karaoke の行は enter:karaoke が残り、erase の行は exit:erase が残る
+    # （描画器は入りの動きだけを置き換える。台帳が別に motion を書き換えると、描画と逆の数になる）
+    def _row(i, ent):
+        return {"index": i, "start": float(i), "end": float(i) + 2.0, "entrance": ent, "motion": ent, "layout": "center", "exit": None, "hold": None}
+
+    for ent, want in (("karaoke", [("enter", "karaoke"), ("exit", "swap"), ("exit", "fade")]), ("erase", [("exit", "erase"), ("exit", "swap")]),
+                      ("slam", [("enter", "cut"), ("exit", "swap"), ("exit", "fade")])):
+        pv, cu = _row(1, "cut"), _row(2, ent)
+        o_p, o_c = trans_replacement(pv, cu)
+        eff = [dict(pv, **o_p), dict(cu, **o_c)]
+        got = collect_used(eff, has_direction=True)
+        for g_, n_ in want:
+            if n_ not in got.get(g_, {}):
+                bad.append(f"つなぎの置き換え: 入り {ent} の行を置き換えた後の台帳に {g_}:{n_} がありません（{sorted(got.get(g_, {}))}）")
+        if ent == "slam" and "slam" in got.get("enter", {}):
+            bad.append("つなぎの置き換え: slam の入りは cut に置き換わるのに、台帳に enter:slam が残っています")
+        if ent == "karaoke" and "cut" in got.get("enter", {}) and "karaoke" not in got.get("enter", {}):
+            bad.append("つなぎの置き換え: karaoke は置き換えないのに、台帳が cut に数えています")
     for group, keys, label in (("item", look.LINE_ITEM_KEYS, "look.LINE_ITEM_KEYS"),
                                ("page", look.PAGE_GROUP_OPTIONAL_KEYS | look.PAGE_TOP_KEYS, "look.PAGE_GROUP_OPTIONAL_KEYS ＋ PAGE_TOP_KEYS"),
                                ("layer", look.DIRECTION_TOP_KEYS, "look.DIRECTION_TOP_KEYS")):

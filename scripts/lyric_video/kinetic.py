@@ -4540,8 +4540,9 @@ class KineticRenderer:
         plan_eff = list(self.plan)
         for r in self._trans_recs:
             j = r["j"]
-            plan_eff[j - 1] = dict(plan_eff[j - 1], exit="swap")
-            plan_eff[j] = dict(plan_eff[j], entrance="cut", motion="cut" if plan_eff[j].get("motion") == plan_eff[j].get("entrance") else plan_eff[j].get("motion"))
+            over_prev, over_cur = kinetic_parts.trans_replacement(plan_eff[j - 1], plan_eff[j])      # 描画器（_trans_prepare）と同じ関数
+            plan_eff[j - 1] = dict(plan_eff[j - 1], **over_prev)
+            plan_eff[j] = dict(plan_eff[j], **over_cur)
         parts = kinetic_parts.collect_used(
             plan_eff, items=items, interludes=inter, points=[(pt["layer"].kind, pt["t0"]) for pt in self.points],
             has_direction=has_dir, interludes_named=self.themed, wipes=wipes, layers=layers,
@@ -4908,6 +4909,9 @@ class KineticRenderer:
                     f"監督が書いた退場を黙って消さず止めました（どちらかを外してください）")
         if c.get("flash"):
             return "着地の白（flash）と同じ境目には置きません（明るさの変化が二重になる）"
+        if c.get("entrance") in kinetic_parts.TRANS_STOP_ENTRANCES:
+            return (f"この行の入りが {c['entrance']} です。{c['entrance']} は行を組むときに決まる状態（光・傾き・並び）を持つので、つなぎが入りを置き換えても残ります"
+                    f"（置き換えが効かない）。入りを変えるか、つなぎを外してください")
         return None
 
     def _trans_ctx(self, j):
@@ -4960,9 +4964,12 @@ class KineticRenderer:
             self._trans_recs.append({"j": j, "name": c["trans"], "sec": sec, "clipped": clipped, "t0": c["start"], "t1": c["start"] + sec,
                                      "params": kinetic_trans.params(c["trans"], TRANS_SEED + int(c.get("trans_seed", 0)), c["index"], VIDEO_SIZE),
                                      "ctx": self._trans_ctx(j)})
-            # 置き換え：前の行は退場なし（swap）、今の行は入りなし（cut）。_Cut の cut を新しい dict に差し替える（plan の dict は変えない）
-            self.cuts[j - 1].cut = dict(self.cuts[j - 1].cut, exit="swap")
-            self.cuts[j].cut = dict(self.cuts[j].cut, entrance="cut")
+            # 置き換え：何を替えるかは kinetic_parts.trans_replacement が1か所で決める（台帳 parts_used も同じ関数）。_Cut の cut を新しい dict に差し替える（plan の dict は変えない）
+            over_prev, over_cur = kinetic_parts.trans_replacement(self.plan[j - 1], c)
+            if over_cur and c.get("entrance") not in (None, "cut"):
+                self._trans_notes.append(f"行{c['index']}：入り {c['entrance']} はつなぎに置き換えられる（入りの動きは出ない。行の最後まで続く入りも含めて）")
+            self.cuts[j - 1].cut = dict(self.cuts[j - 1].cut, **over_prev)
+            self.cuts[j].cut = dict(self.cuts[j].cut, **over_cur)
 
     def _trans_windows(self):
         """つなぎの時間（今の行が実際に描かれる最初のフレーム handoff から、長さの分）を決め、止める検査をする：
