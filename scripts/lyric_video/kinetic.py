@@ -36,6 +36,7 @@ import copy
 import hashlib
 import json
 import math
+import os
 import shutil
 from datetime import datetime
 from pathlib import Path
@@ -185,6 +186,8 @@ TRANS_MIN_CUT_SEC = 0.5
 TRANS_SEED = 0       # つなぎのパラメータの種（kinetic_points._crc に渡す。境目の番号は行番号）
 TRANS_READ_MIN_SEC = 1.0     # つなぎのあと、歌い終わりまでに読める区間の下限
 TRANS_FLICKER_CHECK = True   # 書き出しの前に、つなぎ1回ごとの明暗の往復を検査する（check_trans_flicker）。測定用の道具（デモ・測定）だけが False にする（本番の CLI・GUI・direction からは外せない）
+TRANS_FLICKER_THREADS = max(1, min(4, os.cpu_count() or 1))   # 事前検査で、窓の平均の計算（縮小・線形化）を並べて行うスレッドの数。結果は変わらない（純粋な計算を、順序を保ったまま並べるだけ）
+POST_FLICKER_CHECK = True    # 書き出しのあと、書き出した動画に点滅の検査（measure_flicker.py --strict-g12 と同じ評価）を掛けて結果を出す（render_kinetic の最後）。書き出しは止めない。測る道具の中だけが False にできる
 TRANS_FLICKER_PRE_SEC = 0.4  # 検査で、つなぎの前後に足す静止の秒数（A を前に、B を後ろに。点滅の検査器の測定台と同じ）
 MIN_BG_SWITCH_GAP = 0.5
 GAP_FOR_REST = 1.2  # これ以上の無歌詞区間は「間」として背景を画像に戻す
@@ -4541,16 +4544,21 @@ class KineticRenderer:
 
         # つなぎのある境目は、前の行の退場と今の行の入りが置き換わって描かれる（_trans_prepare）。数えるのは描かれる振る舞い
         plan_eff = list(self.plan)
+        trans_used, no_exit = [], set()
         for r in self._trans_recs:
             j = r["j"]
             over_prev, over_cur = kinetic_parts.trans_replacement(plan_eff[j - 1], plan_eff[j])      # 描画器（_trans_prepare）と同じ関数
+            rep = kinetic_parts.trans_replaced(self.plan[j - 1], over_prev)       # 置き換えられて画に出なくなった前の行の退場（元のプランの行で判定）
+            if rep:
+                no_exit.add(self.plan[j - 1]["index"])        # 「使った」と数えない。つなぎの replaced に残す
+            trans_used.append((r["name"], r["t0"], rep))
             plan_eff[j - 1] = dict(plan_eff[j - 1], **over_prev)
             plan_eff[j] = dict(plan_eff[j], **over_cur)
         parts = kinetic_parts.collect_used(
             plan_eff, items=items, interludes=inter, points=[(pt["layer"].kind, pt["t0"]) for pt in self.points],
             has_direction=has_dir, interludes_named=self.themed, wipes=wipes, layers=layers,
             page_groups=((direction or {}).get("page") or {}).get("groups"),
-            trans=[(r["name"], r["t0"]) for r in self._trans_recs], hold_start=hold_start, exit_start=exit_start)
+            trans=trans_used, hold_start=hold_start, exit_start=exit_start, no_exit=no_exit)
         return {"range": None if rng is None else [round(float(rng[0]), 3), round(float(rng[1]), 3)], "parts": parts}
 
     def write_parts_used(self, cache_dir, direction=None, rng=None):
@@ -4912,9 +4920,9 @@ class KineticRenderer:
                     f"監督が書いた退場を黙って消さず止めました（どちらかを外してください）")
         if c.get("flash"):
             return "着地の白（flash）と同じ境目には置きません（明るさの変化が二重になる）"
-        if c.get("entrance") in kinetic_parts.TRANS_STOP_ENTRANCES:
-            return (f"この行の入りが {c['entrance']} です。{c['entrance']} は行を組むときに決まる状態（光・傾き・並び）を持つので、つなぎが入りを置き換えても残ります"
-                    f"（置き換えが効かない）。入りを変えるか、つなぎを外してください")
+        why_entrance = kinetic_parts.trans_entrance_reason(c.get("entrance"))
+        if why_entrance:
+            return f"この行の入りが {c['entrance']} です。{why_entrance}"
         return None
 
     def _trans_ctx(self, j):
@@ -4941,7 +4949,8 @@ class KineticRenderer:
         self._trans_t0s = []
         self._trans_end = {}
         self._trans_notes = []
-        self._trans_skipped = 0
+        self._trans_skipped = 0           # 描く直前の再確認で外れて、つなぎを掛けずに描いたフレームの数
+        self._trans_skipped_rows = set()   # そのときの行番号（書き出しの最後に trans_skipped_lines が報告する）
         sel = [(j, c) for j, c in enumerate(self.plan) if c.get("trans")]
         if not sel:
             return
@@ -5041,6 +5050,7 @@ class KineticRenderer:
     def _frame_trans(self, r, t):
         if not self._trans_ok_now(r):
             self._trans_skipped += 1
+            self._trans_skipped_rows.add(self.plan[r["j"]]["index"])
             return self._frame_core(t)
         p = round((t - r["t0"]) / r["sec"], 9)
         A = self._trans_A(r)
@@ -5058,27 +5068,43 @@ class KineticRenderer:
         if not self._trans_recs or not TRANS_FLICKER_CHECK:
             return []
         import measure_flicker as mf
+        from concurrent.futures import ThreadPoolExecutor
         from look import LookError
 
+        def row_of(im):
+            return mf.window_means(mf.small_from_frame(np.asarray(im)))        # 窓の平均（純粋な計算。別スレッドで並べて行う。画を描く側とは共有しない）
+
         notes = []
+        pool = ThreadPoolExecutor(max_workers=TRANS_FLICKER_THREADS, thread_name_prefix="trans_flicker")
+        try:
+            return self._check_trans_flicker(pool, row_of, mf, LookError, notes, t_start, t_end)
+        finally:
+            pool.shutdown(wait=True)
+
+    def _check_trans_flicker(self, pool, row_of, mf, LookError, notes, t_start, t_end):
         for r in self._trans_recs:
             if t_start is not None and r["t1"] < t_start - 1e-9:
                 continue
             if t_end is not None and r["t0"] > t_end + 1e-9:
                 continue
             if not self._trans_ok_now(r):
+                self._trans_skipped_rows.add(self.plan[r["j"]]["index"])       # 検査しない境目も報告に載せる（描くときも同じ理由で掛けない）
                 continue
             A = self._trans_A(r)
             B = self._frame_core(r["t1"])
-            row_a, row_b = mf.window_means(mf.small_from_frame(np.asarray(A))), mf.window_means(mf.small_from_frame(np.asarray(B)))
-            m = mf.FlickerMeter(FPS, strict_g12=True)
-            m.rows += [row_a] * int(round(TRANS_FLICKER_PRE_SEC * FPS))
+            # 窓の平均（縮小・線形化。重い）は並べて計算し、画は 1 枚ずつ（_frame_core・blend は描画器の状態を使うので並べない）順に描く
+            f_a, f_b = pool.submit(row_of, A), pool.submit(row_of, B)
+            futs = []
             k = int(math.ceil(r["t0"] * FPS - 1e-9))
             while k / FPS < r["t1"] - 1e-9:
                 p = round((k / FPS - r["t0"]) / r["sec"], 9)
                 im = A if not p > 0 else kinetic_trans.blend(r["name"], A, B, p, r["params"], r["ctx"], dp=1.0 / (FPS * r["sec"]))
-                m.add(np.asarray(im))
+                futs.append(pool.submit(row_of, im))
                 k += 1
+            row_a, row_b = f_a.result(), f_b.result()
+            m = mf.FlickerMeter(FPS, strict_g12=True)
+            m.rows += [row_a] * int(round(TRANS_FLICKER_PRE_SEC * FPS))
+            m.rows += [f.result() for f in futs]
             m.rows += [row_b] * int(round(TRANS_FLICKER_PRE_SEC * FPS))
             s = m.result()["summary"]
             g = s["g12_warn"]
@@ -5093,6 +5119,14 @@ class KineticRenderer:
         self._trans_release()
         self._trans_notes.extend(n for n in notes if n not in self._trans_notes)
         return notes
+
+    def trans_skipped_lines(self):
+        """描く直前の再確認（_trans_ok_now）で外れて、つなぎを掛けずに書き出した境目の報告（書き出しの最後に出す）。外れが無ければ空。歌詞は書かない"""
+        if not self._trans_skipped_rows:
+            return []
+        rows = sorted(self._trans_skipped_rows)
+        return [f"場面のつなぎ：描く直前の再確認で外れ、つなぎを掛けずに書き出した境目が {len(rows)} 件あります（行{'・'.join(str(n) for n in rows)}。"
+                f"掛けなかったフレーム {self._trans_skipped} 枚）。プランの前の行の終わりと今の開始の差が {TRANS_GAP_SEC} 秒以上になっています。プランを作り直してください"]
 
     def trans_report_lines(self):
         """look_report に足す節（つなぎがあるときだけ）。歌詞は書かない"""
@@ -5268,7 +5302,40 @@ def render_kinetic(image_path, audio_path, plan, beats, style, output_path, prog
         str(output_path), fps=FPS, codec="libx264", audio_codec="aac",
         preset="medium", logger=None,
     )
+    post_export_report(renderer, output_path, (look or {}).get("cache_dir"), part=partial)
     return output_path
+
+
+def post_export_report(renderer, output_path, cache_dir=None, part=False):
+    """書き出したあとの報告（書き出しは止めない）。①描く直前の再確認で外れたつなぎ（外れがあるときだけ）②書き出した動画の点滅の検査
+    （measure_flicker の --strict-g12 と同じ評価＝画面全体・540×960 の9窓・360×480 の12窓。POST_FLICKER_CHECK が False なら掛けない）。
+    標準出力に出し、つなぎのある曲の look_report（部分書き出しは look_report.part.md）にも追記する。止めるのは書き出しの前の、つなぎ1回ごとの検査（check_trans_flicker）だけ。
+    ここで不合格が出ても動画は消さない・例外にしない（曲の書き出しを安全の都合で止めると関門に出せなくなる）。戻り値は出した文の一覧"""
+    lines = list(renderer.trans_skipped_lines())
+    flick = []
+    if POST_FLICKER_CHECK:
+        import measure_flicker as mf
+
+        try:
+            res = mf.measure_video(output_path, strict_g12=True)
+            flick = mf.format_summary(res).split("\n")
+            if res["summary"]["verdict"] == "fail":
+                flick.append("  （書き出しは止めていません。動画は残してあります。時刻の前後だけ測り直すなら measure_flicker.py <動画> --from 秒 --to 秒 --strict-g12）")
+        except (RuntimeError, OSError, ValueError) as e:
+            flick = [f"点滅の検査: 測れませんでした（{e}）"]
+    for ln in lines + flick:
+        print(ln)
+    if renderer._trans_recs and (lines or flick) and cache_dir:
+        path = Path(cache_dir) / ("look_report.part.md" if part else "look_report.md")
+        if path.exists():       # 書き出しの前に write_look_report が書いたものに足す（direction のある曲だけ）
+            add = ["", "## 書き出し後の確認", ""]
+            if lines:
+                add += lines + [""]
+            if flick:
+                add += ["書き出した動画に点滅の検査を掛けた結果（measure_flicker --strict-g12 と同じ評価）。書き出しは止めない。", ""] + [f"- {x.strip()}" for x in flick]
+            with open(path, "a", encoding="utf-8") as f:
+                f.write("\n".join(add) + "\n")
+    return lines + flick
 
 
 def render_stills(image_path, plan, beats, style, out_dir, cuts_per_sheet=8, backgrounds=None, look=None, safe_overlay=False):

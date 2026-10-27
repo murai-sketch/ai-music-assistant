@@ -797,9 +797,9 @@ def _check_trans_item(n, item, by_line, hidden, theme):
         raise LookError(f"direction: 行{n} の trans '{name}' は未対応です（使える名前：{', '.join(ok)}）")
     if theme is None:
         raise LookError(f"direction: 行{n} の trans はテーマを使う曲でだけ使えます（差し色と地の色をテーマの配色から取る）")
-    if item.get("entrance") in kinetic_parts.TRANS_STOP_ENTRANCES:
-        raise LookError(f"direction: 行{n} の trans は、入り {item['entrance']} と一緒に使えません。{item['entrance']} は行を組むときに決まる状態（光・傾き・並び）を持つので、"
-                        f"つなぎが入りを置き換えても残ります（置き換えが効かない）。入りを変えるか、つなぎを外してください")
+    why_entrance = kinetic_parts.trans_entrance_reason(item.get("entrance"))
+    if why_entrance:
+        raise LookError(f"direction: 行{n} の trans は、入り {item['entrance']} と一緒に使えません。{why_entrance}")
     shown_prev = n - 1
     while shown_prev >= 1 and shown_prev in hidden:
         shown_prev -= 1

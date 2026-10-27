@@ -233,9 +233,23 @@ def entrance_names(direction=False):
 #   TRANS_KEEP_ENTRANCES：入りの動きを持たない（karaoke＝歌い進みの点灯／erase＝退場の別名）。**入りは置き換えず、そのまま残す**（点灯・行末の消え方は変わらない）
 #   TRANS_STOP_ENTRANCES：行を組むときに決まる状態（neon＝光の組み方／stamp＝傾きと枠／scatter＝字の並び）が、入りを cut に替えても残る。
 #       置き換えが効かない（効いたふりになる）ので、direction の段階で止める（行番号つき）
-#   それ以外（slam・mask・float など、時間で動くだけの入り）：入りの動きを cut に置き換える。転換より長い入り（mask・float）は丸ごと無くなる
+#   それ以外（slam・rotate など、時間で動くだけの入り）：入りの動きを cut に置き換える（行の最後まで続く入りなど、転換より長い入りは丸ごと無くなる＝look_report に注を出す。mask・float は下で止める）
+#   TRANS_STOP_LONG_ENTRANCES：転換より長く続く入り（mask・float）。置き換えると入りの動きが丸ごと無くなる（転換が終わった後も本来は続いていた入りが消え、窓より後のフレームが変わる）。
+#       黙って見え方を変えないため、direction の段階で止める（行番号つき）。止めるのは「名指しの入り＋つなぎ」の組み合わせだけで、部品は落とさない
 TRANS_KEEP_ENTRANCES = ("karaoke", "erase")
 TRANS_STOP_ENTRANCES = ("neon", "stamp", "scatter")
+TRANS_STOP_LONG_ENTRANCES = ("mask", "float")
+
+
+def trans_entrance_reason(entrance):
+    """この入りの行にはつなぎを掛けられない理由の文（direction の検査 look と描画器 kinetic の両方がこれを呼ぶ。理由を 1 か所に持つ）。掛けられる入りなら None"""
+    if entrance in TRANS_STOP_ENTRANCES:
+        return (f"{entrance} は行を組むときに決まる状態（光・傾き・並び）を持つので、つなぎが入りを置き換えても残ります"
+                f"（置き換えが効かない）。入りを変えるか、つなぎを外してください")
+    if entrance in TRANS_STOP_LONG_ENTRANCES:
+        return (f"{entrance} は転換より長く続く入りで、つなぎが入りを置き換えると入りの動きが丸ごと無くなります"
+                f"（転換が終わった後の画が変わる）。見え方を黙って変えないため止めました。入りを変えるか、つなぎを外してください")
+    return None
 
 
 def trans_replacement(prev_cut, cur_cut):
@@ -244,6 +258,27 @@ def trans_replacement(prev_cut, cur_cut):
     入りの動きを置き換える行（TRANS_KEEP の名前以外）は、entrance と motion の両方を cut にする（プランでは entrance == motion。motion は台帳の数え方の側の欄）"""
     cur = {} if cur_cut.get("entrance") in TRANS_KEEP_ENTRANCES else {"entrance": "cut", "motion": "cut"}
     return {"exit": "swap"}, cur
+
+
+def _erase_on(c):
+    """退場の実体が erase か（motion が erase で、退場の名前が既定／素の fade）。台帳の数え方と退場の始まりの時刻が同じ判定を使う"""
+    return c.get("motion") == "erase" and _exit_base(c.get("exit")) in (None, "fade")
+
+
+def exit_counted(c):
+    """この行の退場として台帳の exit 群に数える名前（collect_used が数える名前と同じ）"""
+    if _erase_on(c):
+        return "erase"
+    return "fade" if c.get("exit") is None else _exit_base(c.get("exit"))
+
+
+def trans_replaced(prev_cut, over_prev):
+    """つなぎに置き換えられて、画に出なくなった前の行の退場。戻り値 {"exit": 退場の名前}（置き換えで台帳に数える名前が変わるときだけ。変わらなければ空）。
+    例：既定の退場 fade の行の次につなぎを置くと {"exit": "fade"}。退場がもともと swap の行は空（置き換えるものが無い）。
+    台帳はこの退場を「使った」と数えず（exit 群に入れない）、つなぎの欄の replaced に残す。置き換えは trans_replacement の dict を渡す"""
+    before = exit_counted(prev_cut)
+    after = exit_counted(dict(prev_cut, **over_prev))
+    return {"exit": before} if before != after else {}
 
 
 def info(group, name):
@@ -286,7 +321,7 @@ _PAGE_OPTIONS = ("focus", "trace", "soak", "pull", "enter", "clear")
 
 
 def collect_used(cuts, items=None, interludes=(), points=(), *, has_direction=False, interludes_named=False,
-                 wipes=(), layers=(), page_groups=None, trans=(), hold_start=None, exit_start=None):
+                 wipes=(), layers=(), page_groups=None, trans=(), hold_start=None, exit_start=None, no_exit=()):
     """プランのカット（字幕に出す行）から、群 → 部品 → {n, unit, first_t, source, …} を集める。数えるのは「振る舞い」＝画に効く使われ方で、プランの欄の有無ではない。
       n＝使った件数、unit＝件数の単位（行／区間／層）、first_t＝最初の時刻（秒）。
       source＝auto（direction を使わない曲）／direction（direction を使う曲で、行の項目か最上位の項目に名指しがある。1件でもあれば）／
@@ -298,15 +333,19 @@ def collect_used(cuts, items=None, interludes=(), points=(), *, has_direction=Fa
     登録表に無い名前も落とさず数え、registered: false を付ける。曲名・歌詞は入れない。
     first_t＝その部品が画に出始める時刻：入り・構図・装飾などは行の開始／保持は入りが終わった時刻（hold_start(c) が返す。渡さなければ行の開始）／
       退場は退場が始まる時刻＝行の終わり − 退場の長さ（exit_start(c) が返す。渡さなければ行の終わり。erase は行の終わり − 8 フレーム）／
-      つなぎは境目（trans＝[(名前, 境目の時刻)]。単位は、そのつなぎに入る行）／着地の白は着地の時刻。
+      つなぎは境目（trans＝[(名前, 境目の時刻)] か [(名前, 境目の時刻, 置き換えた欄)]。単位は、そのつなぎに入る行。置き換えた欄は trans_replaced の dict
+      で、つなぎの欄の replaced に {群: {名前: 件数}} として残す。つなぎの欄は常に replaced を持つ（置き換えが無ければ空 {}））／着地の白は着地の時刻。
+      no_exit：退場を数えない行の番号（つなぎに退場を置き換えられた行。「使った」と数えず、つなぎの replaced に残す）。
     items：direction の行ごとの項目（行番号 1 始まり → 項目の dict）。interludes：[(開始, 終了, 効果名)]（interludes_named＝名指し）。
     points：[(kind, 開始秒)]。wipes：背景のワイプが画に出る行の番号の集合。layers：[(群, 名前, 開始秒)]（網点・背景の質感・裏写りなど。単位は層）。
     page_groups：direction.page.groups（送りの group の項目を数えるため）"""
     out = {g: {} for g in GROUPS}
     named_n = {}
     default_n = {}
+    replaced_n = {}
     items = items or {}
     wipes = set(wipes)
+    no_exit = set(no_exit)
 
     def add(group, name, t, named, unit=None, by_default=False):
         if not name:
@@ -336,7 +375,7 @@ def collect_used(cuts, items=None, interludes=(), points=(), *, has_direction=Fa
         t_hold = t if hold_start is None else hold_start(c)
         t_exit = c["end"] if exit_start is None else exit_start(c)
         motion = c.get("motion")
-        erase_on = motion == "erase" and _exit_base(c.get("exit")) in (None, "fade")
+        erase_on = _erase_on(c)
         seen = []
         for n in (c.get("entrance"), motion):
             if n and n != "erase" and n not in seen:
@@ -345,7 +384,9 @@ def collect_used(cuts, items=None, interludes=(), points=(), *, has_direction=Fa
         add("layout", c.get("layout"), t, nm("layout"))
         add("hold", c.get("hold"), t_hold, nm("hold"))
         ex = c.get("exit")
-        if erase_on:
+        if c["index"] in no_exit:
+            pass       # つなぎに退場を置き換えられた行：数えない（つなぎの replaced に残る）
+        elif erase_on:
             add("exit", "erase", t_exit, nm("entrance"))
         elif ex is None:
             add("exit", "fade", t_exit, False, by_default=True)
@@ -387,8 +428,12 @@ def collect_used(cuts, items=None, interludes=(), points=(), *, has_direction=Fa
                     add("page", opt, t, has_direction)
     for t0, _t1, name in interludes:
         add("fx", name, t0, interludes_named)
-    for name, t0 in trans:
+    for tr in trans:
+        name, t0 = tr[0], tr[1]
         add("trans", name, t0, has_direction)       # direction で名指しした行にだけ掛かる
+        for g_, n_ in ((tr[2] if len(tr) > 2 else None) or {}).items():
+            d_ = replaced_n.setdefault(name, {}).setdefault(g_, {})
+            d_[n_] = d_.get(n_, 0) + 1
     for kind, t0 in points:
         add("points", kind, t0, has_direction)
     for group, name, t0 in layers:
@@ -409,6 +454,8 @@ def collect_used(cuts, items=None, interludes=(), points=(), *, has_direction=Fa
                 d["source"] = "auto"
             if default_n.get(key):
                 d["by_default"] = default_n[key]
+            if g == "trans":
+                d["replaced"] = replaced_n.get(name, {})
             res[g][name] = d
     return res
 
@@ -544,6 +591,31 @@ def verify():
             bad.append("つなぎの置き換え: slam の入りは cut に置き換わるのに、台帳に enter:slam が残っています")
         if ent == "karaoke" and "cut" in got.get("enter", {}) and "karaoke" not in got.get("enter", {}):
             bad.append("つなぎの置き換え: karaoke は置き換えないのに、台帳が cut に数えています")
+    # つなぎを掛けられない入り：理由の文が出る入りと、出ない入り（direction の検査 look と描画器が同じ関数を呼ぶ）
+    for ent_ in TRANS_STOP_ENTRANCES + TRANS_STOP_LONG_ENTRANCES:
+        if ent_ not in entrance_names():
+            bad.append(f"つなぎを止める入り '{ent_}' が登録表の入りにありません")
+        if not trans_entrance_reason(ent_):
+            bad.append(f"つなぎを止める入り '{ent_}' の理由の文がありません")
+    for ent_ in ("cut", "karaoke", "erase", "slam", None):
+        if trans_entrance_reason(ent_) is not None:
+            bad.append(f"入り {ent_} はつなぎを止めないはずです: {trans_entrance_reason(ent_)}")
+    # 置き換えられた退場は「使った」と数えず（exit 群に入れない）、つなぎの replaced に残す。もともと swap の退場は置き換えるものが無い（replaced は空）
+    for ex_, mo_, want_rep, want_exit in ((None, "cut", {"exit": "fade"}, {"fade": 1}), ("fade:0.3", "cut", {"exit": "fade"}, {"fade": 1}),
+                                          ("swap", "cut", {}, {"swap": 1, "fade": 1}), (None, "erase", {"exit": "erase"}, {"fade": 1})):
+        pv, cu = dict(_row(1, "cut"), exit=ex_, motion=mo_), _row(2, "cut")
+        o_p, o_c = trans_replacement(pv, cu)
+        rep_ = trans_replaced(pv, o_p)
+        if rep_ != want_rep:
+            bad.append(f"つなぎの replaced: 前の行の退場 {ex_}・動き {mo_} で {rep_}（{want_rep} のはず）")
+        eff = [dict(pv, **o_p), dict(cu, **o_c)]
+        got = collect_used(eff, has_direction=True, trans=[("push", 2.0, rep_)], no_exit={1} if rep_ else ())
+        have = {n_: v_["n"] for n_, v_ in got.get("exit", {}).items()}
+        if have != want_exit:
+            bad.append(f"つなぎの replaced: 前の行の退場 {ex_}・動き {mo_} の exit 群が {have}（{want_exit} のはず。置き換えられた退場を数えない）")
+        want_tr = {"exit": {want_rep["exit"]: 1}} if want_rep else {}
+        if got["trans"]["push"].get("replaced") != want_tr:
+            bad.append(f"つなぎの replaced: trans の欄の replaced が {got['trans']['push'].get('replaced')}（{want_tr} のはず）")
     for group, keys, label in (("item", look.LINE_ITEM_KEYS, "look.LINE_ITEM_KEYS"),
                                ("page", look.PAGE_GROUP_OPTIONAL_KEYS | look.PAGE_TOP_KEYS, "look.PAGE_GROUP_OPTIONAL_KEYS ＋ PAGE_TOP_KEYS"),
                                ("layer", look.DIRECTION_TOP_KEYS, "look.DIRECTION_TOP_KEYS")):

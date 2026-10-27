@@ -345,6 +345,8 @@ class Meter:
                 reason = "着地の白と同じ境目"
             elif c.get("entrance") in kinetic_parts.TRANS_STOP_ENTRANCES:
                 reason = "入りが neon・stamp・scatter（つなぎで置き換わらない）"
+            elif c.get("entrance") in kinetic_parts.TRANS_STOP_LONG_ENTRANCES:
+                reason = "入りが mask・float（つなぎで置き換えると入りの動きが丸ごと無くなる）"
             if reason:
                 why[reason] = why.get(reason, 0) + 1
             elif c.get("trans") == name:
@@ -441,7 +443,7 @@ def main():
     ap.add_argument("image")
     ap.add_argument("hash")
     ap.add_argument("--part", action="append", metavar="群:名前", help="測る部品（複数可）")
-    ap.add_argument("--all", action="store_true", help="登録表の全部品を一巡して、0% と測れないものを一覧で出す")
+    ap.add_argument("--all", action="store_true", help="登録表の全部品を一巡して、0%% と測れないものを一覧で出す")
     ap.add_argument("--group", action="append", metavar="群", help="--all の対象を群に絞る（複数可）")
     ap.add_argument("--look", metavar="テーマ名", help="direction.json が無い曲でテーマだけ使っているときのテーマ名")
     ap.add_argument("--duration", type=float, metavar="秒", help="曲の長さ（direction の曲で省くと最後の行の終わり + 6 秒）")
