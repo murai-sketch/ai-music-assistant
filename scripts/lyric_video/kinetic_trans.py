@@ -72,8 +72,8 @@ SHUTTER_MIN = 3
 SLAM_DIM = 0.0
 SLAM_DIM_REF_PX = 480
 
-# 画面効果としての明るさの変化が大きいもの（点滅の規則で、前の切り替えから MIN_FLASH_GAP 以上空ける）
-FLASHY = ("whip",)
+# 画面効果としての明るさの変化が大きいもの（点滅の規則で、前の切り替えから MIN_FLASH_GAP 以上空ける）。wipe_diagonal は画面を横切る差し色の帯を描くので whip と同じ扱い
+FLASHY = ("whip", "wipe_diagonal")
 
 # 4方向の名前と、ずらす向きの符号（L・U は負、R・D は正）
 _SIGN = {"L": -1, "U": -1, "R": 1, "D": 1}
@@ -182,11 +182,15 @@ def params(name, seed, k, size):
     raise ValueError(name)
 
 
-def duration(name, cut_sec, sec=None):
-    """つなぎの長さ（秒）＝clamp(部品の長さ, 0.12, min(0.6, カットの長さ × 0.45))。sec を渡すと部品の長さの代わりに使う（範囲の外は範囲に収める）。
+def duration(name, cut_sec, sec=None, budget=None):
+    """つなぎの長さ（秒）＝clamp(部品の長さ, 0.12, min(0.6, カットの長さ × 0.45, 読める時間の予算))。sec を渡すと部品の長さの代わりに使う（範囲の外は範囲に収める）。
+    budget＝その行の読める時間の予算（秒。kinetic.KineticRenderer が行ごとに出す）。下限 0.12 を割る予算の境目は、呼ぶ側が先に外す（ここでは下限 0.12 で止める）。
     戻り値 (長さ, 範囲に収めたか)"""
     want = DEFAULT_SEC[name] if sec is None else float(sec)
-    hi = max(min(SEC_MAX, cut_sec * CUT_RATIO), SEC_MIN)
+    cap = min(SEC_MAX, cut_sec * CUT_RATIO)
+    if budget is not None:
+        cap = min(cap, budget)
+    hi = max(cap, SEC_MIN)
     val = min(max(want, SEC_MIN), hi)
     return val, abs(val - want) > 1e-9
 

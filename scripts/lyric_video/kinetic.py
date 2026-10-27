@@ -187,6 +187,7 @@ TRANS_SEED = 0       # つなぎのパラメータの種（kinetic_points._crc �
 TRANS_READ_MIN_SEC = 1.0     # つなぎのあと、歌い終わりまでに読める区間の下限
 TRANS_FLICKER_CHECK = True   # 書き出しの前に、つなぎ1回ごとの明暗の往復を検査する（check_trans_flicker）。測定用の道具（デモ・測定）だけが False にする（本番の CLI・GUI・direction からは外せない）
 TRANS_FLICKER_THREADS = max(1, min(4, os.cpu_count() or 1))   # 事前検査で、窓の平均の計算（縮小・線形化）を並べて行うスレッドの数。結果は変わらない（純粋な計算を、順序を保ったまま並べるだけ）
+BG_SWITCH_DELTA = 0.30   # 背景の全面切替と数える、隣り合う行の背景色の明るさ Y（0〜1）の差の下限（大きな変化＝|ΔY| ≥ 0.30）
 POST_FLICKER_CHECK = True    # 書き出しのあと、書き出した動画に点滅の検査（measure_flicker.py --strict-g12 と同じ評価）を掛けて結果を出す（render_kinetic の最後）。書き出しは止めない。測る道具の中だけが False にできる
 TRANS_FLICKER_PRE_SEC = 0.4  # 検査で、つなぎの前後に足す静止の秒数（A を前に、B を後ろに。点滅の検査器の測定台と同じ）
 MIN_BG_SWITCH_GAP = 0.5
@@ -1831,9 +1832,11 @@ class _Cut:
             return 0.0
         return math.exp(-(t - self.beats[k]) / 0.15)
 
-    def glyph_state(self, g, tl, dur):
+    def glyph_state(self, g, tl, dur, hold=True):
         """時刻tl（カット開始からの秒）での1文字の変形を返す:
-        (dx, dy, scale, angle, alpha, crop_top, crop_right)"""
+        (dx, dy, scale, angle, alpha, crop_top, crop_right)
+        hold＝False は意図した保持の動き（heartbeat・breathe・wave・jitter）を足さない。「止まっている」の判定（_read_run）が、保持の動きを除いた位置を見るために使う
+        （carry の一定の移動を carry_dy で引くのと同じ扱い）。描画は既定（True）のまま"""
         cut = self.cut
         motion = cut["entrance"]
         f = tl * FPS
@@ -1991,9 +1994,9 @@ class _Cut:
             if cut.get("step"):
                 dy += step_dy(cut["step"], (cut["start"] + tl - cut["step_at"]) * FPS)
 
-        if cut.get("hold") == "heartbeat" and f > E:
+        if hold and cut.get("hold") == "heartbeat" and f > E:
             scale *= 1 + 0.08 * self._beat_pulse(cut["start"] + tl)
-        if cut.get("hold") in HOLD_MOTIONS and f > E:
+        if hold and cut.get("hold") in HOLD_MOTIONS and f > E:
             hdx, hdy, hscale, hangle = self._hold_state(cut["hold"], g, tl, dur, f - E)
             dx += hdx
             dy += hdy
@@ -4207,24 +4210,32 @@ class KineticRenderer:
         if total > kinetic_points.MAX_CHARS or big > kinetic_points.MAX_BIG_CHARS:
             raise RuntimeError(f"{t:.2f}秒：点の層の字数が上限を超えました（{total}字、60px 超 {big}字）")
 
-    def _read_run(self, j):
+    def _read_run(self, j, t_from=None, to_shown=False):
         """行 j の読み字が「全字が最終位置・不透明度 1（karaoke は未点灯の濃さ以上）」で連続して見える最長の区間（秒, 開始, 終わり）。
-        30fps の全フレームを走査（表示の終わりまで。入りの途中・退場の途中は含まない）"""
+        30fps の全フレームを走査（入りの途中・退場の途中は含まない）。**読める時間の判定はこの1つの関数が正**（つなぎの検査・予算・look_report の2つの表が全部これを呼ぶ）。
+        範囲：開始は t_from（既定は行の開始。つなぎのある行は転換が終わってから）、終わりは歌い終わり（sung_end があるとき。無ければ表示の終わり）と表示の終わりの早いほう。
+        to_shown＝True は余韻を含む表示の終わりまで（参考の値。合否に使わない）。
+        「止まっている」の判定は、意図した保持の動き（heartbeat・breathe・wave・jitter。glyph_state の hold）と carry の一定の移動を除いた位置を見る"""
         o, c = self.cuts[j], self.plan[j]
         dur = c["end"] - c["start"]
         thr = (o.unlit - 0.02) if o.karaoke else 0.98
+        lim = self.shown_until[j]
+        if not to_shown and c.get("sung_end") is not None:
+            lim = min(lim, c["sung_end"])
         best, cur_n, cur_s = (0.0, None, None), 0, None
-        k0 = int(math.ceil(max(c["start"], self._trans_end.get(j, c["start"])) * FPS - 1e-9))     # つなぎのある行は、転換が終わってから数える
-        k1 = int(math.ceil(self.shown_until[j] * FPS - 1e-9))
+        if t_from is None:
+            t_from = max(c["start"], self._trans_end.get(j, c["start"]))     # つなぎのある行は、転換が終わってから数える
+        k0 = int(math.ceil(t_from * FPS - 1e-9))
+        k1 = int(math.ceil(lim * FPS - 1e-9))
         for k in range(k0, k1 + 1):
             t = k / FPS
             ok = False
-            if t < self.shown_until[j] - 1e-9 or k == k1:
+            if t < lim - 1e-9 or k == k1:
                 tl = self._cut_time(j, t) - c["start"]
                 if 0 <= tl <= dur and o.glyphs:
                     ok = True
                     for g in o.glyphs:
-                        dx, dy, sc, ang, _a, _ct, _cr = o.glyph_state(g, tl, dur)
+                        dx, dy, sc, ang, _a, _ct, _cr = o.glyph_state(g, tl, dur, hold=False)
                         dy -= o.carry_dy(g, tl, dur)      # carry の一定の移動は「止まっている」の判定から除く（carry の無い行は 0.0）
                         if (abs(dx) > 1.0 or abs(dy) > 1.0 or abs(sc - 1.0) > 0.02 or abs(ang) > 1.0
                                 or o.glyph_opacity(g, tl, dur) < thr):
@@ -4268,7 +4279,7 @@ class KineticRenderer:
             out += ["", "字数・本数の変化（track。秒に直した後。区間の頭からの秒 → 字数・本数）：", "", "| 点 | 区間の頭（秒） | track |", "|---|---|---|"]
             for idx, L in tracks:
                 out.append(f"| {idx} | {L.t0:.2f} | " + "、".join(f"{t:.2f}→{c:g}" for t, c in zip(L.tr_t, L.tr_c)) + " |")
-        out += ["", "| 点 | 行 | 読み字 | 読める時間（秒） | 区間 | 読み字の比（空けに点を重ねた最悪） |", "|---|---|---|---|---|---|"]
+        out += ["", "| 点 | 行 | 読み字 | 読める時間（秒。歌い終わりまで） | 区間 | 余韻を含む（参考・合否に使わない） | 読み字の比（空けに点を重ねた最悪） |", "|---|---|---|---|---|---|---|"]
         short = []
         for pt in self.points:
             L = pt["layer"]
@@ -4279,7 +4290,7 @@ class KineticRenderer:
                 flag = "（1.0 秒未満）" if sec < 1.0 else ""
                 if sec < 1.0:
                     short.append((c["index"], sec))
-                out.append(f"| {L.index} | {c['index']} | {self.cuts[j].size}px | {sec:.2f}{flag} | {span} | "
+                out.append(f"| {L.index} | {c['index']} | {self.cuts[j].size}px | {sec:.2f}{flag} | {span} | {self._read_run(j, to_shown=True)[0]:.2f} | "
                            f"{self._points_contrast.get((L.index, c['index']), 0):.2f} |")
         out += ["", "読める時間が 1.0 秒未満の行：" + (", ".join(f"行{n}（{s_:.2f}秒）" for n, s_ in short) if short else "なし")]
         return out
@@ -4501,7 +4512,8 @@ class KineticRenderer:
         out += ["", "## 黄緑と琥珀の同時表示", "",
                 f"琥珀の区間 {len(amber)} 行 × 黄緑の区間 {len(green)} 件を照合。重なり：" +
                 ("なし" if not any(frame_overlap(a0, a1, g0, g1) for a0, a1, _w, _n in amber for g0, g1, _y, _m in green) else "あり（止める）")]
-        if self._trans_recs:
+        out += self.short_shown_lines()
+        if self._trans_recs or self._trans_dropped:
             out += self.trans_report_lines()
         if self.points:
             out += self.points_report_lines()
@@ -4949,6 +4961,7 @@ class KineticRenderer:
         self._trans_t0s = []
         self._trans_end = {}
         self._trans_notes = []
+        self._trans_dropped = []          # 読める時間の予算で掛けなかった境目の注（_trans_windows が書く）
         self._trans_skipped = 0           # 描く直前の再確認で外れて、つなぎを掛けずに描いたフレームの数
         self._trans_skipped_rows = set()   # そのときの行番号（書き出しの最後に trans_skipped_lines が報告する）
         sel = [(j, c) for j, c in enumerate(self.plan) if c.get("trans")]
@@ -4967,53 +4980,133 @@ class KineticRenderer:
             why = self._trans_blocker(j, items)
             if why:
                 raise LookError(f"direction: 行{c['index']} の trans '{name}' を掛けられません。{why}")
+        self._cuts_orig = [o.cut for o in self.cuts]       # 置き換える前の cut（予算で外した境目の置き換えを戻すため）
         for j, c in sel:
             dur = c["end"] - c["start"]
             sec, clipped = kinetic_trans.duration(c["trans"], dur, c.get("trans_sec"))
             if clipped:
                 self._trans_notes.append(f"行{c['index']}：trans の長さ {c.get('trans_sec', kinetic_trans.DEFAULT_SEC[c['trans']])} 秒は範囲の外なので {sec:.3f} 秒に収めた"
                                          f"（{kinetic_trans.SEC_MIN}〜min({kinetic_trans.SEC_MAX}, 行の長さ × {kinetic_trans.CUT_RATIO})）")
-            self._trans_recs.append({"j": j, "name": c["trans"], "sec": sec, "clipped": clipped, "t0": c["start"], "t1": c["start"] + sec,
+            self._trans_recs.append({"j": j, "name": c["trans"], "sec": sec, "sec0": sec, "clipped": clipped, "t0": c["start"], "t1": c["start"] + sec,
                                      "params": kinetic_trans.params(c["trans"], TRANS_SEED + int(c.get("trans_seed", 0)), c["index"], VIDEO_SIZE),
                                      "ctx": self._trans_ctx(j)})
-            # 置き換え：何を替えるかは kinetic_parts.trans_replacement が1か所で決める（台帳 parts_used も同じ関数）。_Cut の cut を新しい dict に差し替える（plan の dict は変えない）
             over_prev, over_cur = kinetic_parts.trans_replacement(self.plan[j - 1], c)
             if over_cur and c.get("entrance") not in (None, "cut"):
                 self._trans_notes.append(f"行{c['index']}：入り {c['entrance']} はつなぎに置き換えられる（入りの動きは出ない。行の最後まで続く入りも含めて）")
+        self._trans_apply()
+
+    def _trans_apply(self):
+        """置き換えを（元の cut から）やり直して当てる。何を替えるかは kinetic_parts.trans_replacement が1か所で決める（台帳 parts_used も同じ関数）。
+        _Cut の cut を新しい dict に差し替える（plan の dict は変えない）。予算で外した境目があるときは、外したあとの _trans_recs でもう一度呼ぶ"""
+        for o, c0 in zip(self.cuts, self._cuts_orig):
+            o.cut = c0
+        for r in self._trans_recs:
+            j = r["j"]
+            over_prev, over_cur = kinetic_parts.trans_replacement(self.plan[j - 1], self.plan[j])
             self.cuts[j - 1].cut = dict(self.cuts[j - 1].cut, **over_prev)
             self.cuts[j].cut = dict(self.cuts[j].cut, **over_cur)
 
+    def _trans_budget(self, j):
+        """行 j のつなぎの長さの予算（秒）＝（つなぎの転換を除いた、その行の読める区間の終わり。歌い終わりで切る）−（読める時間の下限）−（今の行が最初に描かれる時刻 handoff）。
+        読める区間は _read_run（走査）で、置き換えを当てた状態の cut を、handoff から数える。入りの長さを特別扱いしない（つなぎが入りを置き換える）。
+        30fps の 1 コマぶん（下限は「n コマ ÷ FPS」で数えるため）を引いて、つなぎが終わった次のコマから下限ぶん読めるようにする。読める区間が無ければ −∞"""
+        sec, a, b = self._read_run(j, t_from=self.handoff[j])
+        if a is None:
+            return -math.inf
+        return b - (TRANS_READ_MIN_SEC - 1.0 / FPS) - self.handoff[j]
+
     def _trans_windows(self):
-        """つなぎの時間（今の行が実際に描かれる最初のフレーム handoff から、長さの分）を決め、止める検査をする：
-        ①読める区間（つなぎが終わってから歌い終わりまで）が TRANS_READ_MIN_SEC 以上 ②whip（明るさの変化が大きい）と着地の白は前の切り替えから MIN_FLASH_GAP 以上空ける。
+        """つなぎの時間（今の行が実際に描かれる最初のフレーム handoff から、長さの分）を決める。
+        ①長さ＝min(部品の長さ, 行の長さ×割合, 読める時間の予算)。**下限を割るときは止めず、縮めて注を出す。予算が部品の長さの下限を下回る境目だけ、掛けずに注を出す**
+        （外したときは置き換えを戻して、表示の時刻をやり直す）②whip・wipe_diagonal（明るさの変化が大きい）・背景の全面切替・着地の白は、前の切り替えから MIN_FLASH_GAP 以上空ける（止める）。
         点の層の走査の範囲は、つなぎの最大の長さ ＋1 フレームだけ手前に広げる（A の時刻が走査の範囲の外に落ちないように）"""
         if not self._trans_recs:
             return
         from look import LookError
 
+        while True:
+            drop = []
+            self._trans_end = {}
+            for r in self._trans_recs:
+                j = r["j"]
+                c = self.plan[j]
+                r["t0"] = self.handoff[j]
+                bud = self._trans_budget(j)
+                r["budget"] = bud
+                if bud < kinetic_trans.SEC_MIN - 1e-9:
+                    drop.append(r)
+                    continue
+                r["sec"], r["clipped"] = kinetic_trans.duration(r["name"], c["end"] - c["start"], c.get("trans_sec"), budget=bud)
+                r["t1"] = r["t0"] + r["sec"]
+                r["by_budget"] = r["sec"] < r["sec0"] - 1e-9
+            if not drop:
+                break
+            for r in drop:
+                idx = self.plan[r["j"]]["index"]
+                self._trans_recs.remove(r)
+                self._trans_notes[:] = [n for n in self._trans_notes if not n.startswith(f"行{idx}：")]
+                bud = r["budget"]
+                self._trans_dropped.append(
+                    f"行{idx}：trans '{r['name']}' は掛けませんでした。読める時間の予算が {max(bud, 0.0):.2f} 秒で、つなぎの長さの下限 {kinetic_trans.SEC_MIN} 秒を下回ります"
+                    f"（この行は歌い終わりまでに、つなぎのあと {TRANS_READ_MIN_SEC} 秒読める区間を残せない）")
+            # 外した境目の置き換えを戻し、見え始め・表示の終わりをやり直す（次の周で、残りの境目の予算を測り直す）
+            self._trans_apply()
+            self.entry_log = {}
+            if getattr(self, "_strict", False):
+                self._check_entry_margins()
+            self._compute_shown()
+            if not self._trans_recs:
+                return
         for r in self._trans_recs:
-            c = self.plan[r["j"]]
-            r["t0"] = self.handoff[r["j"]]
-            r["t1"] = r["t0"] + r["sec"]
+            idx = self.plan[r["j"]]["index"]
             self._trans_end[r["j"]] = r["t1"]
-            sung = c["sung_end"] if c.get("sung_end") is not None else c["end"]
-            read = min(sung, self.shown_until[r["j"]]) - r["t1"]
-            r["read"] = read
-            if read < TRANS_READ_MIN_SEC - 1e-9:
-                raise LookError(f"direction: 行{c['index']} の trans '{r['name']}'：つなぎが終わる {r['t1']:.2f} 秒から歌い終わり {min(sung, self.shown_until[r['j']]):.2f} 秒までの"
-                                f"読める区間が {read:.2f} 秒で、{TRANS_READ_MIN_SEC} 秒を割ります（つなぎは転換の間、字が混ざって読めない）。止めました")
+            if r["by_budget"]:
+                self._trans_notes.append(f"行{idx}：trans '{r['name']}' の長さを読める時間の予算（{r['budget']:.3f} 秒）に収めて {r['sec']:.3f} 秒に縮めた")
+        for r in self._trans_recs:
+            sec, a, b = self._read_run(r["j"])      # 検査・報告は同じ関数（走査）。範囲は歌い終わりまで
+            r["read"] = sec
+            r["read_tail"] = self._read_run(r["j"], to_shown=True)[0]
+            if sec < TRANS_READ_MIN_SEC - 1e-9:
+                self._trans_notes.append(f"行{self.plan[r['j']]['index']}：trans '{r['name']}' のあと、歌い終わりまでに読める区間が {sec:.2f} 秒で下限 {TRANS_READ_MIN_SEC} 秒を割っています"
+                                         f"（予算で縮めたあとの走査の値。要確認）")
         self._trans_recs.sort(key=lambda r: r["t0"])
         self._trans_t0s = [r["t0"] for r in self._trans_recs]
-        events = [(c["land"], f"行{c['index']}の着地の白", False) for c in self.plan if c.get("flash")]
-        events += [(r["t0"], f"行{self.plan[r['j']]['index']}の{r['name']}", True) for r in self._trans_recs if r["name"] in kinetic_trans.FLASHY]
-        events.sort()
-        for (ta, na, wa), (tb, nb, wb) in zip(events, events[1:]):
-            if (wa or wb) and tb - ta < MIN_FLASH_GAP - 1e-9:      # 着地の白どうしの間隔は build_plan が見ている。つなぎが絡む組だけここで止める
-                raise LookError(f"direction: {na}（{ta:.2f} 秒）と {nb}（{tb:.2f} 秒）の間が {tb - ta:.2f} 秒で、{MIN_FLASH_GAP} 秒を割ります"
-                                f"（明るさの変化が大きい切り替えは前の切り替えから {MIN_FLASH_GAP} 秒以上空ける）。止めました")
+        self._check_switch_gaps()
         if self._scan_range is not None and self._scan_range[1] >= self._scan_range[0]:
             a, b = self._scan_range
             self._scan_range = (max(a - kinetic_trans.SEC_MAX - 1.0 / FPS, 0.0), b)
+
+    def _bg_switch_times(self):
+        """背景の全面切替（隣り合う行の背景色が硬く替わり、明るさ Y の差が BG_SWITCH_DELTA 以上のもの）の [(時刻, 行番号)]。補間（bg_transitions）の間は含めない。
+        時刻は次の行が実際に描かれる最初のフレーム（handoff）"""
+        import look as look_mod
+
+        out = []
+        for j in range(1, len(self.plan)):
+            a, b = self.plan[j - 1], self.plan[j]
+            ya, yb = (look_mod._rel_lum(self.theme["palettes"][x["bg"]]["bg"]) for x in (a, b))
+            if abs(yb - ya) < BG_SWITCH_DELTA:
+                continue
+            t = self.handoff[j]
+            if any(t0 - 1e-6 <= t <= t1 + 1e-6 for t0, t1, *_ in self._transitions):
+                continue
+            out.append((t, b["index"]))
+        return out
+
+    def _check_switch_gaps(self):
+        """明るさの変化が大きい切り替え（着地の白・whip・wipe_diagonal などの FLASHY のつなぎ・背景の全面切替）は、前の切り替えから MIN_FLASH_GAP 以上空ける（止める）。
+        着地の白どうしの間隔は build_plan が見ているので、つなぎ・背景の全面切替が絡む組だけここで止める。つなぎのある曲だけに掛かる"""
+        from look import LookError
+
+        events = [(c["land"], f"行{c['index']}の着地の白", False) for c in self.plan if c.get("flash")]
+        events += [(r["t0"], f"行{self.plan[r['j']]['index']}の{r['name']}", True) for r in self._trans_recs if r["name"] in kinetic_trans.FLASHY]
+        if self.themed:
+            events += [(t, f"行{idx}の背景の全面切替", True) for t, idx in self._bg_switch_times()]
+        events.sort()
+        for (ta, na, wa), (tb, nb, wb) in zip(events, events[1:]):
+            if (wa or wb) and tb - ta < MIN_FLASH_GAP - 1e-9:
+                raise LookError(f"direction: {na}（{ta:.2f} 秒）と {nb}（{tb:.2f} 秒）の間が {tb - ta:.2f} 秒で、{MIN_FLASH_GAP} 秒を割ります"
+                                f"（明るさの変化が大きい切り替えは前の切り替えから {MIN_FLASH_GAP} 秒以上空ける）。止めました")
 
     def _trans_at(self, t):
         k = bisect.bisect_right(self._trans_t0s, t + 1e-6) - 1
@@ -5131,14 +5224,35 @@ class KineticRenderer:
     def trans_report_lines(self):
         """look_report に足す節（つなぎがあるときだけ）。歌詞は書かない"""
         out = ["", "## 場面のつなぎ", "",
-               "つなぎは前の行の退場と今の行の入りを置き換える。長さ＝clamp(部品の長さ, 0.12, min(0.6, 行の長さ × 0.45))。読める区間＝つなぎが終わってから歌い終わりまで（下限 "
-               f"{TRANS_READ_MIN_SEC} 秒）。", "",
-               "| 行 | 部品 | 開始 | 終わり | 長さ（秒） | 範囲に収めた | 読める区間（秒） |", "|---|---|---|---|---|---|---|"]
+               "つなぎは前の行の退場と今の行の入りを置き換える。長さ＝min(部品の長さ, 行の長さ × 0.45, 読める時間の予算)（下限 0.12、上限 0.6）。"
+               f"予算＝歌い終わりまでの読める区間の終わり − {TRANS_READ_MIN_SEC} 秒 − 今の行が描かれ始める時刻（縮めて注を出す。予算が 0.12 秒を下回る境目は掛けない）。"
+               "読める区間＝つなぎが終わってから歌い終わりまで（走査 _read_run。保持の動き・carry の移動は除く。下限 "
+               f"{TRANS_READ_MIN_SEC} 秒）。余韻を含む値は参考（合否に使わない）。", "",
+               "| 行 | 部品 | 開始 | 終わり | 長さ（秒） | 範囲に収めた | 予算（秒） | 読める区間（秒・歌い終わりまで） | 余韻を含む（参考） |", "|---|---|---|---|---|---|---|---|---|"]
         for r in self._trans_recs:
-            out.append(f"| {self.plan[r['j']]['index']} | {r['name']} | {r['t0']:.2f} | {r['t1']:.2f} | {r['sec']:.3f} | {'はい' if r['clipped'] else ''} | {r['read']:.2f} |")
-        for n in self._trans_notes:
+            out.append(f"| {self.plan[r['j']]['index']} | {r['name']} | {r['t0']:.2f} | {r['t1']:.2f} | {r['sec']:.3f} | {'はい' if r['clipped'] else ''} | "
+                       f"{r['budget']:.3f} | {r['read']:.2f} | {r['read_tail']:.2f} |")
+        for n in self._trans_dropped + self._trans_notes:
             out.append("")
             out.append(n)
+        return out
+
+    def short_shown_lines(self):
+        """歌い終わりより早く消える行と、その不足秒数（歌い終わり − 表示の終わり）。歌い終わりを持つプラン（sung_end）だけ。表示が歌い終わりまで続かない行は、
+        歌っている間に読めない時間がある（つなぎの予算もその分小さくなる）。歌詞は書かない"""
+        rows = []
+        for j, c in enumerate(self.plan):
+            se = c.get("sung_end")
+            if se is not None and se - self.shown_until[j] > 1e-6:
+                rows.append((c["index"], se - self.shown_until[j]))
+        if not any(c.get("sung_end") is not None for c in self.plan):
+            return []
+        out = ["", "## 歌い終わりより早く消える行", ""]
+        if rows:
+            out += ["表示の終わり（次の行へ延ばした分を含む）が歌い終わりより早い行と、その不足秒数。", "", "| 行 | 不足（秒） |", "|---|---|"]
+            out += [f"| {n} | {s_:.2f} |" for n, s_ in rows]
+        else:
+            out.append("なし")
         return out
 
     def _plain_background(self, t, bg_cam):

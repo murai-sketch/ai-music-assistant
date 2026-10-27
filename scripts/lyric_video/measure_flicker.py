@@ -11,6 +11,9 @@ measure_flicker.py
   4. 時系列を「上がり続ける／下がり続ける」区間に分ける（向きの反転は 0.02 以上戻ったときだけ。揺らぎで区間を割らない）
   5. 区間の |ΔY| ≥ 0.10 を「激しい変化」1回と数える。明るさの水準の条件は付けない
   6. どの窓でも、どの1秒の間でも、激しい変化が 3 回以上なら不合格、2 回なら警告
+  数え方の訂正（切替に付随する揺れ）：同じ窓で、ある変化の直前・直後の変化が、①その変化の |ΔY| の 1/2 未満 かつ ②その変化から 1秒以内 なら、その小さい方は
+  数に入れない（切替の1回に含める）。大きい順に1回だけ当て、吸収された変化は他を吸収しない。背景の全面切替や着地の白は「大きい1回＋前後の小さな上下」で、
+  15Hz の往復のように同じ大きさが続くものとは比が違う（切替 3.0〜6.7倍、往復 1.3〜1.5倍）。--no-absorb で従来の数え方に戻せる（比べるため）
 
 窓（合否に使う）：画面全体 ＋ 540×960 の窓 9つ（x＝0/270/540、y＝0/480/960）。最も厳しい窓で決める。
 窓（警告として別に出す。合否には使わない）：360×480 の窓 12（3列×4行）。1秒に 2 回以上で警告、3 回以上は強い警告。
@@ -19,7 +22,8 @@ measure_flicker.py
 参考（合否に使わない）：WCAG の数え方（暗い側の Y < 0.80、明暗の往復1組を1回。1秒に 4 回以上で不通過）。
 
 使い方:
-    python3 measure_flicker.py <動画.mp4> [--json 出力.json] [--from 秒] [--to 秒] [--strict-g12]
+    python3 measure_flicker.py <動画.mp4> [--json 出力.json] [--from 秒] [--to 秒] [--strict-g12] [--no-absorb]
+    python3 measure_flicker.py --selftest   （数え方の点検。合成した時系列）
     終了コード 0＝合格（警告を含む）、1＝不合格、2＝測れない
 
 書き出しの途中のフレーム（render_kinetic の frame()）をそのまま測るときは FlickerMeter.add(frame) を使う。
@@ -40,6 +44,8 @@ SCALE = 10                     # 1080 → 108（BOX の一辺）
 DELTA = 0.10                   # 激しい変化の |ΔY|
 HYST = 0.02                    # 区間を割る戻りの大きさ
 FAIL_N, WARN_N = 3, 2          # 1秒の間の回数
+WINDOW_SEC = 1.0               # 「1秒の間」の長さ（回数の数え方と、切替に付随する揺れの吸収の範囲が同じ値を使う）
+ABSORB_RATIO = 0.5             # 付随する揺れ＝大きい変化の |ΔY| のこの割合未満
 WCAG_DARK_MAX = 0.80
 WCAG_FAIL_FLASHES = 4          # WCAG：1秒に 3 回までは可。4 回で不通過
 LUM = np.array([0.2126, 0.7152, 0.0722], dtype=np.float64)
@@ -137,11 +143,30 @@ def segments(series, hyst=HYST):
     return segs
 
 
+def absorb_events(events, ratio=ABSORB_RATIO, within=WINDOW_SEC):
+    """切替に付随する揺れを吸収する。events は時刻順の変化の一覧（"t"・"dY" を持つ dict）。各変化に "absorbed"（bool）を付けて返す。
+    大きい |ΔY| の順に見て、吸収されていない変化 e の直前・直後（時刻順の隣り合う変化）が、|ΔY| が e の ratio 倍未満 かつ e の時刻から within 秒以内なら、
+    その隣を吸収する。吸収された変化は他を吸収しない（吸収する側にもならない）。吸収した変化は数に入れない"""
+    n = len(events)
+    for e in events:
+        e["absorbed"] = False
+    order = sorted(range(n), key=lambda i: -abs(events[i]["dY"]))
+    for i in order:
+        if events[i]["absorbed"]:
+            continue
+        big = abs(events[i]["dY"])
+        for k in (i - 1, i + 1):
+            if 0 <= k < n and not events[k]["absorbed"] and abs(events[k]["dY"]) < big * ratio - 1e-12 \
+                    and abs(events[k]["t"] - events[i]["t"]) <= within + 1e-9:
+                events[k]["absorbed"] = True
+    return events
+
+
 def max_in_second(times):
     """times（昇順）のうち、どの1秒 [t, t+1) にも入る最大の個数と、そのときの開始時刻"""
     best, at, j = 0, None, 0
     for i, t in enumerate(times):
-        while times[j] < t - 1.0 + 1e-9:
+        while times[j] < t - WINDOW_SEC + 1e-9:
             j += 1
         # [times[j], t] が 1 秒未満に収まる
         if i - j + 1 > best:
@@ -149,8 +174,8 @@ def max_in_second(times):
     return best, at
 
 
-def count_window(series, fps, y_all=None):
-    """1つの窓の時系列から、激しい変化の一覧と判定用の値を出す"""
+def count_window(series, fps, y_all=None, absorb=True):
+    """1つの窓の時系列から、激しい変化の一覧と判定用の値を出す。absorb＝True は切替に付随する揺れを数に入れない（absorb_events。既定）。False は従来の数え方"""
     events = []
     for a, b, dy in segments(series):
         if abs(dy) >= DELTA:
@@ -158,8 +183,13 @@ def count_window(series, fps, y_all=None):
             half = next((i for i in range(a, b + 1) if abs(series[i] - series[a]) >= abs(dy) / 2), b)
             events.append({"t0": round(a / fps, 3), "t1": round(b / fps, 3), "t": round(half / fps, 3), "dY": round(dy, 4),
                            "y0": round(float(series[a]), 4), "y1": round(float(series[b]), 4)})
-    times = [e["t"] for e in events]
-    # 1秒の間の回数は、変化の時刻（t）で数える
+    if absorb:
+        absorb_events(events)
+    else:
+        for e in events:
+            e["absorbed"] = False
+    times = [e["t"] for e in events if not e["absorbed"]]
+    # 1秒の間の回数は、変化の時刻（t）で数える（吸収した変化は数えない）
     n1, at = max_in_second(times)
     # WCAG（参考）：暗い側 < 0.80 の変化だけ。逆向きに続く2つで1回の往復
     q = [e for e in events if min(e["y0"], e["y1"]) < WCAG_DARK_MAX]
@@ -171,18 +201,18 @@ def count_window(series, fps, y_all=None):
             j += 1
         if i - j + 1 > best_f:
             best_f, f_at = i - j + 1, flashes[j][0]
-    return {"events": events, "n_events": len(events), "max_events_1s": n1, "at_sec": at,
+    return {"events": events, "n_events": len(times), "n_absorbed": len(events) - len(times), "max_events_1s": n1, "at_sec": at,
             "wcag_ref": {"events": len(q), "max_flashes_1s": best_f, "at_sec": f_at,
                          "pass": best_f < WCAG_FAIL_FLASHES}}
 
 
-def evaluate(series_by_window, fps=30.0, strict_g12=False):
+def evaluate(series_by_window, fps=30.0, strict_g12=False, absorb=True):
     """窓ごとの時系列（WINDOWS の順の配列 [フレーム数×窓数]）から、判定と窓ごとの結果を出す。
     strict_g12: 360×480 の12窓も 3 回未満を求める（新しい部品のデモの検査用）。付けなければ警告として出すだけ"""
     arr = np.asarray(series_by_window)
     results = {}
     for k, w in enumerate(WINDOWS):
-        r = count_window(arr[:, k], fps)
+        r = count_window(arr[:, k], fps, absorb=absorb)
         r.update({"group": w["group"], "rect_px": w["rect_px"],
                   "y_min": round(float(arr[:, k].min()), 4), "y_max": round(float(arr[:, k].max()), 4)})
         results[w["name"]] = r
@@ -207,6 +237,7 @@ def evaluate(series_by_window, fps=30.0, strict_g12=False):
         "frames": int(arr.shape[0]), "fps": fps, "seconds": round(arr.shape[0] / fps, 3),
         "judged_windows": len(judged),
         "strict_g12": bool(strict_g12),
+        "absorb": bool(absorb), "absorbed_events": sum(r["n_absorbed"] for r in results.values() if r["group"] in JUDGE_GROUPS + WARN_GROUPS),
         "g12_warn": {"level": g12_level, "worst_window": g12_worst[0], "max_events_1s": g12_n, "at_sec": g12_worst[1]["at_sec"],
                      "windows_over_warn": sorted(n for n, r in g12.items() if r["max_events_1s"] >= WARN_N)},
         "wcag_ref": {"pass": all(v["pass"] for v in wcag.values()), "worst_window": wcag_worst[0],
@@ -221,9 +252,10 @@ def evaluate(series_by_window, fps=30.0, strict_g12=False):
 class FlickerMeter:
     """書き出しの途中のフレームをそのまま測る。add(frame) を全フレームに呼び、最後に result()。描き直さない"""
 
-    def __init__(self, fps=30.0, strict_g12=False):
+    def __init__(self, fps=30.0, strict_g12=False, absorb=True):
         self.fps = fps
         self.strict_g12 = strict_g12
+        self.absorb = absorb
         self.rows = []
 
     def add(self, frame):
@@ -231,7 +263,7 @@ class FlickerMeter:
         self.rows.append(window_means(small_from_frame(frame)))
 
     def result(self):
-        return evaluate(np.asarray(self.rows), self.fps, self.strict_g12)
+        return evaluate(np.asarray(self.rows), self.fps, self.strict_g12, self.absorb)
 
     def add_frames(self, frames, workers=MEASURE_THREADS):
         """frames（1080×1920 の RGB の並び）を順に add する。窓の平均の計算（線形化・縮小。重い）は別スレッドで並べ、行の順は frames の順のまま（add を 1 枚ずつ呼ぶのと同じ値）。
@@ -294,9 +326,9 @@ def check_video_size(path):
         raise RuntimeError(f"動画の大きさが {w}×{h} です。1080×1920 の動画だけ測れます（並べた動画・縮小した動画は、元の1本ずつを測ってください）")
 
 
-def measure_video(path, t0=None, t1=None, fps=30, strict_g12=False):
+def measure_video(path, t0=None, t1=None, fps=30, strict_g12=False, absorb=True):
     check_video_size(path)
-    m = FlickerMeter(fps, strict_g12)
+    m = FlickerMeter(fps, strict_g12, absorb)
     m.add_frames(decode_frames(path, t0, t1, fps))
     if not m.rows:
         raise RuntimeError("フレームを1枚も読めませんでした")
@@ -317,6 +349,10 @@ def format_summary(res):
                      f"{g['worst_window']} {g['max_events_1s']}回/秒 {g['at_sec']}秒から（2回以上の窓 {len(g['windows_over_warn'])}）")
     else:
         lines.append(f"  360×480の12窓: 最大 {g['max_events_1s']} 回/秒（警告なし）")
+    if s.get("absorbed_events"):
+        lines.append(f"  切替に付随する小さな揺れとして数えなかった変化: 窓ごとの合計 {s['absorbed_events']} 件（同じ切替が複数の窓で数えられる。従来の数え方は --no-absorb）")
+    elif not s.get("absorb", True):
+        lines.append("  （従来の数え方：切替に付随する揺れを吸収しない）")
     w = s["wcag_ref"]
     lines.append(f"  参考 WCAG の数え方: 1秒の往復 最大 {w['max_flashes_1s']} 回（{w['worst_window']}）→ {'通過' if w['pass'] else '不通過'}（合否には使わない）")
     r = s["review35_ref"]
@@ -333,16 +369,53 @@ def format_summary(res):
     return "\n".join(lines)
 
 
+def selftest():
+    """数え方の点検（合成した時系列）。食い違いの文の一覧を返す（空なら一致）。陰性対照＝同じ大きさの往復は吸収せず不合格のまま"""
+    bad = []
+
+    def series(levels):
+        out = []
+        for n, v in levels:
+            out += [v] * n
+        return np.array(out, float)
+
+    def mx(levels, absorb=True):
+        r = count_window(series(levels), 30.0, absorb=absorb)
+        return r["max_events_1s"], r["n_absorbed"]
+
+    cases = [
+        ("大きい1回＋前後の小さな上下は切替の1回（従来 3 → 1）", [(30, .20), (3, .08), (3, .88), (3, .76), (30, .76)], True, (1, 2)),
+        ("同じ大きさの往復は吸収しない（陰性対照。不合格のまま）", [(10, .3)] + [(2, .55), (2, .3)] * 6 + [(10, .3)], True, (12, 0)),
+        ("隣が大きい変化のちょうど 1/2 は吸収しない", [(20, .1), (3, .5), (3, .3), (20, .3)], True, (2, 0)),
+        ("隣が 1/2 未満なら吸収する", [(20, .1), (3, .5), (3, .31), (20, .31)], True, (1, 1)),
+        ("1秒を超えて離れた小さな変化は吸収しない", [(20, .1), (3, .9), (3, .1), (80, .1), (3, .22), (30, .22)], True, (2, 0)),
+        ("吸収された変化は他を吸収しない（連鎖しない）", [(20, .1), (3, .9), (3, .55), (3, .67), (20, .67)], True, (2, 1)),
+        ("従来の数え方（--no-absorb）は吸収しない", [(30, .20), (3, .08), (3, .88), (3, .76), (30, .76)], False, (3, 0)),
+    ]
+    for label, levels, ab, want in cases:
+        got = mx(levels, ab)
+        if got != want:
+            bad.append(f"{label}: {got}（{want} のはず）")
+    return bad
+
+
 def main():
+    if "--selftest" in sys.argv[1:]:
+        problems = selftest()
+        for p_ in problems:
+            print("食い違い：" + p_)
+        print("一致" if not problems else f"{len(problems)} 件の食い違い")
+        sys.exit(1 if problems else 0)
     ap = argparse.ArgumentParser(description="書き出した動画の点滅を検査する")
     ap.add_argument("video")
     ap.add_argument("--json", help="結果の JSON の出力先")
     ap.add_argument("--from", dest="t0", type=float)
     ap.add_argument("--to", dest="t1", type=float)
     ap.add_argument("--strict-g12", action="store_true", help="360×480 の12窓も3回未満を求める（新しい部品のデモの検査用）")
+    ap.add_argument("--no-absorb", action="store_true", help="切替に付随する揺れを吸収しない従来の数え方で測る（訂正の前後を比べるとき）")
     args = ap.parse_args()
     try:
-        res = measure_video(args.video, args.t0, args.t1, strict_g12=args.strict_g12)
+        res = measure_video(args.video, args.t0, args.t1, strict_g12=args.strict_g12, absorb=not args.no_absorb)
     except (RuntimeError, OSError) as e:
         print(f"[ERROR] {e}")
         sys.exit(2)

@@ -378,7 +378,10 @@ class Meter:
             try:
                 with contextlib.redirect_stdout(io.StringIO()):
                     ra, rb = self.renderer(on), self.renderer(off)
-                    rec = next(r for r in ra._trans_recs if r["j"] == j)
+                    rec = next((r for r in ra._trans_recs if r["j"] == j), None)
+                    if rec is None:      # 読める時間の予算で掛けなかった境目（描画器が外した）
+                        stopped.append(f"#{self.plan[j]['index']}: 読める時間の予算が足りず掛けなかった")
+                        continue
                     vals = [(f"転換の {int(q * 100)}%",) + self.stats(ra, rb, rec["t0"] + rec["sec"] * q) for q in (0.25, 0.5, 0.75)]
             except look.LookError as e:
                 stopped.append(f"#{self.plan[j]['index']}: {str(e)[:70]}")
