@@ -278,7 +278,7 @@ LINE_ITEM_KEYS = {"voice", "tail", "end", "exit", "entrance", "layout", "hold", 
                   "role", "palette", "accent", "max_px", "tracking",
                   "impact", "land", "karaoke_land", "counter", "solo", "break_after", "min_px", "max_col_chars", "ink", "text_y",
                   "carry", "accent_rows", "row_roles", "row_lengths", "clear_cap", "karaoke_cap", "hidden", "bouten", "karaoke_at",
-                  "col_lengths", "hold_amp", "hold_hz"} | set(_parts.names("item"))   # soak：歌っている行の染み込み／hold_amp・hold_hz：hold: breathe の振幅と周期。col_lengths：縦組みの列の字数を直接指定（単一の句が12字を超える行は、組み立て前の段が自動の折りで決まるため break_after では指定できない）
+                  "col_lengths", "hold_amp", "hold_hz", "trans", "trans_sec"} | set(_parts.names("item"))   # trans・trans_sec：その行の頭の境目に掛ける場面のつなぎの名前（登録表の trans 群）と長さ（秒。省略可）／soak：歌っている行の染み込み／hold_amp・hold_hz：hold: breathe の振幅と周期。col_lengths：縦組みの列の字数を直接指定（単一の句が12字を超える行は、組み立て前の段が自動の折りで決まるため break_after では指定できない）
 ACCENT_MODES = ("none", "key_word", "fill", "outline", "glow", "rows")   # rows：accent_rows の段だけ差し色（T35 L1）
 ITEM_ALIASES = {"tail_sec": "tail"}
 VOICE_ITEM_KEYS = {"role", "tail", "palette"}
@@ -359,6 +359,10 @@ def _normalize_item(item, allowed, where):
             raise LookError(f"direction: {where} の land '{v}' は {', '.join(LAND_MODES)} のどれかで書いてください")
         if name == "hidden" and v is not True:
             raise LookError(f"direction: {where} の hidden は true だけ書けます（字幕に出さない行。false・数値は書けません。出す行には hidden を書かない）")
+        if name == "trans" and not isinstance(v, str):
+            raise LookError(f"direction: {where} の trans は文字列（つなぎの名前）で書いてください")
+        if name == "trans_sec" and (isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v <= 0):
+            raise LookError(f"direction: {where} の trans_sec は 0 より大きい数値（秒）で書いてください")
         if name in ("karaoke_land", "solo") and not isinstance(v, bool):
             raise LookError(f"direction: {where} の '{k}' は true / false で書いてください")
         if name == "text_y" and (isinstance(v, bool) or not isinstance(v, (int, float)) or not 0.15 <= v <= 0.85):
@@ -777,6 +781,30 @@ def _validate_hidden(hidden, by_line, n_lines):
         raise LookError("direction: 全部の行が hidden です（字幕に出す行が1つもありません）")
 
 
+def _check_trans_item(n, item, by_line, hidden, theme):
+    """行 n の trans（その行の頭の境目に掛ける場面のつなぎ）の検査。名前は登録表の trans 群（direction で名指しできる採用のもの）。
+    時刻に関わる条件（前の行の終わりとの差・間奏・カットの長さ）はプランができてから描画器が検査する（kinetic.KineticRenderer._check_trans）"""
+    import kinetic_parts
+
+    name = item["trans"]
+    ok = kinetic_parts.names("trans", direction=True)
+    if name not in ok:
+        info = kinetic_parts.info("trans", name)
+        if info is not None:
+            raise LookError(f"direction: 行{n} の trans '{name}' は作っていません（状態：{info['status']}。{info['note']}）。使える名前：{', '.join(ok)}")
+        raise LookError(f"direction: 行{n} の trans '{name}' は未対応です（使える名前：{', '.join(ok)}）")
+    if theme is None:
+        raise LookError(f"direction: 行{n} の trans はテーマを使う曲でだけ使えます（差し色と地の色をテーマの配色から取る）")
+    shown_prev = n - 1
+    while shown_prev >= 1 and shown_prev in hidden:
+        shown_prev -= 1
+    if shown_prev < 1:
+        raise LookError(f"direction: 行{n} の trans は、前の行が無いので使えません（つなぎは前の行との境目に掛かる）")
+    if by_line.get(shown_prev, {}).get("exit") is not None:
+        raise LookError(f"direction: 行{n} の trans は、前の行{shown_prev} の exit（{by_line[shown_prev]['exit']}）と同じ境目に掛かります。"
+                        f"つなぎは前の行の退場と今の行の入りを置き換えるので、監督が書いた退場を黙って消さず止めました（どちらかを外してください）")
+
+
 def validate_direction(direction, n_lines, vdefaults, theme=None):
     """direction の中身の検査（書き間違いを黙って既定値に戻さない）。未知の項目・存在しない声は LookError で止める。
     vdefaults は voice_defaults の結果（テーマ・direction の voices の和）"""
@@ -824,6 +852,10 @@ def validate_direction(direction, n_lines, vdefaults, theme=None):
                 bad = [r for r in item["row_roles"].values() if r not in theme["fonts"]]
                 if bad:
                     raise LookError(f"direction: 行{n} の row_roles の役 '{bad[0]}' がテーマの fonts にありません")
+        if item.get("trans_sec") is not None and item.get("trans") is None:
+            raise LookError(f"direction: 行{n} の trans_sec は trans を書いた行だけに書けます")
+        if item.get("trans") is not None:
+            _check_trans_item(n, item, by_line, hidden, theme)
         if item.get("decor") is not None:
             import kinetic_parts   # 名前の表（登録表）。定数だけで kinetic_fx を読み込まない
 

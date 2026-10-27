@@ -22,6 +22,7 @@ demo_parts.py
   python3 demo_parts.py K1            # 送られた行の終わり方（濃さだけ／focus／圧痕／focus→圧痕。T39 回1）。置き場は _work/_demo_T38/T39/回1/。値と記号の対応は回1/_対応表_見せない.md
   python3 demo_parts.py K2            # 転換（薄れが止まる）と長い1行の保持（静止／染み込み／breathe）。T39 回2。置き場は _work/_demo_T38/T39/回2/。値と記号の対応は回2/_対応表_見せない.md
   python3 demo_parts.py K3            # 間奏明けの切れ目（その場で替わる／裏写り）。T39 回3。置き場は _work/_demo_T38/T39/回3/。値と記号の対応は回3/_対応表_見せない.md
+  python3 demo_parts.py T1            # 場面のつなぎ（カット間の転換）。段ごと（第1段12・第2段4・第3段6）× 暗い地・白地 × 長さ3通り（候補A〜C）。置き場は _work/_demo_T33/T1/。値と記号の対応は T1/_対応表_見せない.md
   python3 demo_parts.py D1 --stills   # 静止画一覧も作る
 
 出力は _work/_demo_T33/<名前>/（Git に入らない）。--out で変える。
@@ -39,6 +40,7 @@ from pathlib import Path
 from PIL import Image
 
 import kinetic_points
+import kinetic_trans
 import make_lyric_video
 import align
 import beats as beats_mod
@@ -441,6 +443,57 @@ def c2(out_dir=None, stills=False):
     return made
 
 
+# --- 場面のつなぎ（カット間の転換）のデモ。汎用の文だけ。境目ごとに違うつなぎを掛ける。長さの候補は3通り（記号だけ見せる。値は _対応表_見せない.md） ---
+# 行は切れ目なく並べる（前の行の終わり＝次の行の開始）。1行の長さは、つなぎのあと歌い終わりまでに 1.0 秒以上読める長さ（本番の検査と同じ）にする
+
+T1_ROW_SEC = 2.4
+T1_TEXTS = [S1, S2, S3, S4]
+T1_LAYOUTS = ["center", "left", "right", "center"]
+T1_LENGTHS = {"A": 0.7, "B": 1.0, "C": 1.4}          # 部品ごとの標準の長さに掛ける倍率
+T1_LOOKS = {"暗い地": ("demo-dark", "heavy"), "白地": ("ink-white", "quiet")}
+
+
+def _t1_lines(n_rows):
+    """切れ目なく並べた行（文・開始・終わり・歌い終わり）"""
+    out = []
+    for i in range(n_rows):
+        t0 = 0.5 + i * T1_ROW_SEC
+        out.append((T1_TEXTS[i % len(T1_TEXTS)], t0, t0 + T1_ROW_SEC, t0 + T1_ROW_SEC - 0.1))
+    return out
+
+
+def _t1_direction(look_name, role, names, factor):
+    base = {"role": role, "entrance": "cut", "tail": 60}
+    lines = {f"1-{len(names) + 1}": dict(base)}
+    for i, nm in enumerate(names):
+        lines[str(i + 2)] = {"layout": T1_LAYOUTS[(i + 1) % len(T1_LAYOUTS)], "trans": nm, "trans_sec": round(kinetic_trans.DEFAULT_SEC[nm] * factor, 3)}
+    lines["1"] = {"layout": T1_LAYOUTS[0]}
+    return {"look": look_name, "lines": lines}
+
+
+def t1(out_dir=None, stills=False):
+    """場面のつなぎ。段（第1段12本・第2段4本・第3段6本）ごとに、1本の動画に境目ごと違うつなぎを順に掛ける。同じ文・同じ時刻・同じ配置で、
+    つなぎの長さだけが違う3本（候補A〜C）を暗い地と白地で作る。ユーザーには記号だけを見せる。置き場 _work/_demo_T33/T1/"""
+    out_dir = Path(out_dir or (DEMO_DIR / "T1"))
+    out_dir.mkdir(parents=True, exist_ok=True)
+    stages = {"第1段": kinetic_trans.STAGE1, "第2段": kinetic_trans.STAGE2, "第3段": kinetic_trans.STAGE3}
+    made, table = [], []
+    for stage, names in stages.items():
+        n_rows = len(names) + 1
+        lines = _t1_lines(n_rows)
+        dur = lines[-1][2] + 1.0
+        for look_tag, (look_name, role) in T1_LOOKS.items():
+            for sym, factor in T1_LENGTHS.items():
+                case = f"T1_{stage}_{look_tag}_{sym}"
+                made.append(make_case(case, lines, dur, _t1_direction(look_name, role, list(names), factor), out_dir=out_dir, stills=stills,
+                                      root=out_dir, work_name=case))
+                table.append(f"| {case} | {', '.join(names)} | ×{factor} |")
+    (out_dir / "_対応表_見せない.md").write_text(
+        "# T1 の対応表（ユーザーには見せない）\n\n候補の記号と、つなぎの長さの倍率（部品ごとの標準の長さに掛ける。範囲 0.12〜min(0.6, 行の長さ×0.45) に収まる）。"
+        "境目は行の順（行2の頭の境目から順に、並べた部品を掛ける）。\n\n| ファイル | 掛けた部品（順） | 長さ |\n|---|---|---|\n" + "\n".join(table) + "\n", encoding="utf-8")
+    return made
+
+
 # --- 送られた行の終わり方（T39 回1）。汎用の文だけ。見出しは記号だけ。記号と値の対応は _対応表_見せない.md に書く ---
 
 T39_ROOT = WORK_DIR / "_demo_T38" / "T39"
@@ -606,7 +659,7 @@ def k3(out_dir=None, stills=False):
 
 def main():
     ap = argparse.ArgumentParser(description="部品のデモ動画を作る（本番と同じ描画の経路）")
-    ap.add_argument("demo", choices=["D1", "D2", "D1o", "D2o", "D3", "D3R", "D4", "D5", "D6", "D6-N", "D6-P", "C1", "C2", "K1", "K2", "K3"])
+    ap.add_argument("demo", choices=["D1", "D2", "D1o", "D2o", "D3", "D3R", "D4", "D5", "D6", "D6-N", "D6-P", "C1", "C2", "K1", "K2", "K3", "T1"])
     ap.add_argument("--out", help="出力先（既定: _work/_demo_T33/<名前>/。D6-N・D6-P は _work/_demo_T33/_test_再生しない/<名前>/）")
     ap.add_argument("--stills", action="store_true", help="静止画一覧も作る")
     ap.add_argument("--unsafe-flicker-demo", action="store_true",
@@ -620,7 +673,7 @@ def main():
     if args.unsafe_flicker_demo:
         kinetic_points.UNSAFE_SKIP_TRACK_RULES = True
     for p in {"D1": d1, "D2": d2, "D1o": d1o, "D2o": d2o, "D3": d3, "D3R": d3r, "D4": d4, "D5": d5, "D6": d6,
-              "D6-N": d6n, "D6-P": d6p, "C1": c1, "C2": c2, "K1": k1, "K2": k2, "K3": k3}[args.demo](args.out, args.stills):
+              "D6-N": d6n, "D6-P": d6p, "C1": c1, "C2": c2, "K1": k1, "K2": k2, "K3": k3, "T1": t1}[args.demo](args.out, args.stills):
         print(f"[DEMO] {p}")
 
 

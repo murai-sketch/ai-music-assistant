@@ -20,6 +20,9 @@
 プランでその部品を使っている行があればその行で測る。無ければ、使える行に仮付けして測る（「仮付け」と出す）。
 適した行が無いときは、条件を黙って落とさず「測れない」と理由を出す（背景の絵が無い曲で bg:duotone や cam を測れない、など）。
 行の項目が値の指定を要する部品（item／page／layer／点の層・間奏の効果・karaoke・carry など）は「測れない」と出す。
+境目に掛かる群（trans）は行の項目ではないので、別の測り方をする（measure_trans）：①つなぎを掛けられる境目（掛ける条件を満たす。プランで既に使っている境目 → 仮付けできる境目の順）を選ぶ
+②その境目に trans を付けた画と、付けない画を、転換の 25%・50%・75% の時刻で描いて差を取る ③出す値は読み字の群と同じ3つ（見える・はっきり・maxΔ）。
+つなぎは背景の道に依存しないので、テーマ付きの曲（direction のある曲）なら測れる。direction の無い曲には掛からない（つなぎは direction で名指しした行だけ）ので「測れない」と理由を出す。
 背景カメラ・背景の模様は背景画像に掛かるので、<背景画像> には模様のある画像を渡す（なめらかな画像だと差が小さく出る）。"""
 import argparse
 import contextlib
@@ -51,7 +54,9 @@ WIPE_OTHER = {"straight": "circle", "circle": "straight", "torn": "straight"}
 # 仮付けに追加の指定が要る（テーマ・単語時刻・carry の指定など）ので測れない部品
 NEEDS_EXTRA = {("enter", "karaoke"), ("hold", "carry"), ("treat", "bouten"), ("treat", "read_ink")}
 # 値の指定（向き・秒・group の範囲など）が要る群。この道具では測れない
-NEEDS_VALUE_GROUPS = ("item", "page", "layer", "points", "trans")
+NEEDS_VALUE_GROUPS = ("item", "page", "layer", "points")
+# 行の項目ではなく、境目に掛かる群（measure_trans で測る）
+BOUNDARY_GROUPS = ("trans",)
 # テーマ付きの道（単色の背景）を通らない群
 BACKGROUND_GROUPS = ("cam", "bg", "wipe")
 
@@ -265,6 +270,8 @@ class Meter:
         import look
 
         label = f"{group}:{name}"
+        if group in BOUNDARY_GROUPS:
+            return self.measure_trans(name)
         if group in NEEDS_VALUE_GROUPS:
             return "skip", f"{label}: 測れない（値の指定が要る部品。この道具では仮付けできない）"
         if (group, name) in NEEDS_EXTRA:
@@ -309,6 +316,78 @@ class Meter:
                     + ", ".join(f"{n} 見える{v:.2f}%／はっきり{c:.2f}%／maxΔ{m}" for n, v, c, m in vals))
             return judge(vals), text
         return "skip", f"{label}: 測れない（試した {len(stopped)} 行すべてで本番の検査が止めた：{stopped[0]}）"
+
+    def trans_pick(self, name):
+        """([(行の位置, 仮付けか)…], 理由)。つなぎを掛けられる境目。プランで既に name を使っている境目 → 仮付けできる境目の順。
+        掛ける条件のうち、前の行の終わりと今の開始の差・行の長さ・前の行の exit 名指し・hidden をここで見る（間奏・読める区間は描画器の検査が止める）"""
+        import kinetic_trans
+
+        dir_ = self.rt.get("direction_data") if self.rt else None
+        items = kinetic._direction_items(dir_, len(self.plan)) if dir_ is not None else []
+        need = kinetic_trans.DEFAULT_SEC[name] + kinetic.TRANS_READ_MIN_SEC
+        why = {}
+        used, rest = [], []
+        for j, c in enumerate(self.plan):
+            if j == 0:
+                why["最初の行（前の行が無い）"] = why.get("最初の行（前の行が無い）", 0) + 1
+                continue
+            p = self.plan[j - 1]
+            reason = None
+            if c.get("hidden") or p.get("hidden"):
+                reason = "字幕に出さない行が絡む"
+            elif abs(p["end"] - c["start"]) >= kinetic.TRANS_GAP_SEC:
+                reason = f"前の行との境目が {kinetic.TRANS_GAP_SEC} 秒以上空いている"
+            elif c["end"] - c["start"] < need:
+                reason = f"行の長さが {need:.2f} 秒未満（つなぎ＋読める区間 {kinetic.TRANS_READ_MIN_SEC} 秒に足りない）"
+            elif j - 1 < len(items) and items[p["index"] - 1].get("exit") is not None:
+                reason = "前の行が exit を名指ししている"
+            elif c.get("flash"):
+                reason = "着地の白と同じ境目"
+            if reason:
+                why[reason] = why.get(reason, 0) + 1
+            elif c.get("trans") == name:
+                used.append((j, False))
+            elif not c.get("trans"):
+                rest.append((j, True))
+        return used + rest, "、".join(f"{k} {v}行" for k, v in sorted(why.items(), key=lambda kv: -kv[1])[:3])
+
+    def measure_trans(self, name):
+        """境目に掛かる群の測り方。戻り値 (状態, 文)。テーマ付き・direction のある曲だけ（trans は direction で名指しした行にだけ掛かる）"""
+        import look
+
+        label = f"trans:{name}"
+        if not self.themed or (self.rt or {}).get("direction_data") is None:
+            return "skip", f"{label}: 測れない（direction の無い曲には掛からない。つなぎは direction で名指しした行だけ）"
+        if kinetic_parts.info("trans", name)["status"] != "採用":
+            return "skip", f"{label}: 測れない（作っていない：{kinetic_parts.info('trans', name)['note']}）"
+        cands, why = self.trans_pick(name)
+        if not cands:
+            return "skip", f"{label}: 測れない（この曲に、つなぎを掛けられる境目が無い。満たさなかった条件：{why}）"
+        stopped = []
+        for j, provisional in cands[:12]:
+            on = copy.deepcopy(self.plan)
+            on[j]["trans"] = name
+            off = copy.deepcopy(self.plan)
+            off[j].pop("trans", None)
+            off[j].pop("trans_sec", None)
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    ra, rb = self.renderer(on), self.renderer(off)
+                    rec = next(r for r in ra._trans_recs if r["j"] == j)
+                    vals = [(f"転換の {int(q * 100)}%",) + self.stats(ra, rb, rec["t0"] + rec["sec"] * q) for q in (0.25, 0.5, 0.75)]
+            except look.LookError as e:
+                stopped.append(f"#{self.plan[j]['index']}: {str(e)[:70]}")
+                continue
+            except Exception as e:  # noqa: BLE001
+                return "error", f"{label}: 描画で例外 {type(e).__name__}: {e}"
+            tag = "（仮付け）" if provisional else ""
+            if stopped:
+                tag += f"（先に試した {len(stopped)} 境目は本番の検査が止めた）"
+            c = self.plan[j]
+            text = (f"#{c['index']} {label}{tag} 長さ{rec['sec']:.2f}s: "
+                    + ", ".join(f"{n} 見える{v:.2f}%／はっきり{cl:.2f}%／maxΔ{m}" for n, v, cl, m in vals))
+            return judge(vals), text
+        return "skip", f"{label}: 測れない（試した {len(stopped)} 境目すべてで本番の検査が止めた：{stopped[0]}）"
 
 
 def judge(vals):

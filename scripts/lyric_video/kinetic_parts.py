@@ -9,7 +9,7 @@ direction の名前の検査（入り・構図・保持・退場・装飾・行�
 
 群（公開されているアプリの動きを観察して、部品を群に分けて数える構えを考えた。コードは使っていない。THIRD_PARTY.md）：
   layout 構図 / enter 入り / hold 保持 / exit 退場 / decor 装飾 / treat 字の加工 /
-  bg 背景の模様 / cam カメラ / fx 効果（間奏・着地の白） / trans 場面のつなぎ（まだ空）
+  bg 背景の模様 / cam カメラ / fx 効果（間奏・着地の白） / trans 場面のつなぎ（カット間の転換。kinetic_trans.py）
   ＋ points 点の層（この組み立ての独自の層。群として整っていたので別に置く）
   ＋ under 文字の下敷き / wipe 背景の色面の切り替え方（背景専用。trans とは別）
   ＋ item 行の仕掛け / page 送りの仕掛け / layer 曲全体の層（direction でだけ名指しする、名前を持つ仕掛け）
@@ -67,6 +67,35 @@ def _p(since=_OWN, *, direction=True, status="採用", note="", where="", entran
             "where": where, "entrance_alias": entrance_alias}
 
 
+# つなぎ（trans 群）の採用 22 本。名前と並びは kinetic_trans.KINDS と同じ（点検が見る）
+_TRANS_ADOPTED = ("wipe_edge", "push", "cover", "uncover", "doors", "blinds", "checker", "blocks", "slice_shift",
+                  "cell_feed", "rule_wipe", "strip_slam", "wipe_diagonal", "wipe_clock", "iris", "ink_blob",
+                  "zoom_through", "spin_out", "whip", "tiles_fall", "pixelate", "cube")
+_TRANS_NOTES = {
+    "wipe_edge": "直線の境目が通り、境目に差し色の細線。背景の色面のワイプ（wipe 群）と違い、文字を含む完成フレーム同士",
+    "push": "2枚が連なって送られる（画面を送る。page の送りは行を送る）",
+    "cover": "新しい面が外から覆いかぶさる。前は少しだけ押され、暗くなる",
+    "uncover": "前の面がどいて、下から新しい面が見える。新しい面の拡大は意匠として外した（貼り替えだけにするため）",
+    "doors": "中心線から観音開き（画面を割る。SHAPE_EXITS の doors は形の字を割る）。新しい面の拡大は外した",
+    "blinds": "7〜12本の帯が少しずつ遅れて開く",
+    "checker": "市松のマスが順に替わる（背景の模様 checker は止まった模様）",
+    "blocks": "四角いブロックが、種から決まる順で崩れて替わる",
+    "slice_shift": "短冊状に切って左右（上下）へずらす",
+    "cell_feed": "升目送り：マスを読み順（縦書きなら右の列から下へ）に1マスずつ送る。checker は市松の波で読み順ではない",
+    "rule_wipe": "罫線ワイプ：行ごとに左（右）から1行ずつ送る。blinds は帯が同時に開く",
+    "strip_slam": "短冊スラム：短冊が1本ずつ落ちて弾んで着地する。slice_shift は左右へずらす",
+    "wipe_diagonal": "斜めの帯が通過して入れ替わる。slash（退場）は字を線で切る。これは画面を面で覆う",
+    "wipe_clock": "中心から角度が回る（扇形）",
+    "iris": "円が開く（中心をずらせる）。縁に差し色の輪",
+    "ink_blob": "墨の染みが点から広がる（うねる輪郭と飛沫）。背景の torn は直線がほつれる縁",
+    "zoom_through": "前の面が手前へ抜け、新しい面が奥から来る",
+    "spin_out": "前の面が回りながら小さくなって抜ける",
+    "whip": "速い横ぶれ（残像のぼけ）で替わる。明るさの変化が大きい部類として、前の切り替えから kinetic.MIN_FLASH_GAP 以上空ける",
+    "tiles_fall": "タイルに割れて落ちて替わる",
+    "pixelate": "モザイクが粗くなって、戻ったら替わっている",
+    "cube": "立方体が1面転がる（縦の帯を拡縮して遠近をつける。最も重い部品）",
+}
+
 # 登録の順は、表に写す前の定義の順のまま（direction の検査の文に名前を並べるとき、前と同じ並びになる）
 PARTS = {
     # 構図。direction で書けるのは kinetic.LAYOUTS の6つ。grid は自動の割り当てが後から入れる（direction では指名できない）
@@ -116,10 +145,25 @@ PARTS = {
     "fx": {
         "rgb_split": _p(direction=False), "glitch": _p(direction=False), "duotone": _p(direction=False),
         "scan": _p(direction=False), "kaleido": _p(direction=False),
-        "flash": _p(direction=False, note="着地の白。2フレーム。間隔は kinetic.MIN_FLASH_GAP"),
+        "flash": _p(direction=False, note="着地の白。2フレーム。間隔は kinetic.MIN_FLASH_GAP。境目に置く版（JIZURA のフラッシュ転換）は別の部品を作らず、これで足りるとして扱う"),
     },
-    # 場面のつなぎ。まだ1つも無い（場面のつなぎを足すときに入れる）。背景の色面の切り替え（下の wipe 群）は背景専用で、ここには入れない
-    "trans": {},
+    # 場面のつなぎ（カット間の転換）。direction の行の項目 trans で名指しした行の頭の境目にだけ掛かる（自動の割り当てには入れない）。
+    # 描画は kinetic_trans.py（採用の名前と一致させる。点検が見る）。背景の色面の切り替え（下の wipe 群）は背景専用で、ここには入れない。
+    # 採用 22 本は第1段（矩形の貼り替え）12・第2段（マスク）4・第3段（リサンプル）6。名前は kinetic_trans.KINDS と同じ並び。
+    # flash_cross（フラッシュ転換）は部品を増やさない：原理が既存の fx:flash（着地の白）と同じで、数字違いの部品を作らないため。
+    # 下の3件は候補（direction で名指しできない）、1件は見送り（採らない理由を残す。消さない）
+    "trans": dict(
+        [(n, _p(_JIZURA, note=_TRANS_NOTES.get(n, ""))) for n in _TRANS_ADOPTED] + [
+            ("noise_cut", _p(_JIZURA, direction=False, status="候補",
+                             note="ノイズで覆って切り替える（JIZURA の砂嵐カット）。ERPJ の grain と層が違う。ホラー寄りで、いまの曲に当てる世界観が無いので作っていない")),
+            ("eyelid", _p(_JIZURA, direction=False, status="候補",
+                          note="上下の瞼が閉じて開く（JIZURA のまばたき）。転換の真ん中で画面がほぼ黒になるので、点滅と読ませる時間の規則に照らしてから作る。いまは作っていない")),
+            ("corner_swing", _p(_JIZURA, direction=False, status="候補",
+                                note="画面の角を軸に四分の一回転（JIZURA のコーナースイング）。spin_out は中心で回る＝原理は別。第3段で重く、いまは作っていない")),
+            ("stutter_cut", _p(_JIZURA, direction=False, status="見送り",
+                               note="採らない：実装は 0.36 秒の間に4回のハードカット（1秒に換算して 10 回を超える明暗の変化）で、点滅の規則"
+                                    "（1秒に3回以上の 0.10 以上の変化を出さない）に正面からぶつかる")),
+        ]),
     # 点の層（direction の points の kind）
     "points": {"tsubu": _p(), "tate_line": _p(), "shape": _p()},
     # 文字の下敷き（プランの under）。kinetic_bg.assign_backgrounds が置く。direction の曲では置かない（None）。
@@ -223,7 +267,7 @@ _PAGE_OPTIONS = ("focus", "trace", "soak", "pull", "enter", "clear")
 
 
 def collect_used(cuts, items=None, interludes=(), points=(), *, has_direction=False, interludes_named=False,
-                 wipes=(), layers=(), page_groups=None):
+                 wipes=(), layers=(), page_groups=None, trans=(), hold_start=None, exit_start=None):
     """プランのカット（字幕に出す行）から、群 → 部品 → {n, unit, first_t, source, …} を集める。数えるのは「振る舞い」＝画に効く使われ方で、プランの欄の有無ではない。
       n＝使った件数、unit＝件数の単位（行／区間／層）、first_t＝最初の時刻（秒）。
       source＝auto（direction を使わない曲）／direction（direction を使う曲で、行の項目か最上位の項目に名指しがある。1件でもあれば）／
@@ -233,6 +277,9 @@ def collect_used(cuts, items=None, interludes=(), points=(), *, has_direction=Fa
             motion が erase で退場が fade（または None）の行は、画に出るのが erase なので fade ではなく erase に数える。
       enter：entrance と motion の両方を見る（違うときは両方数える）。erase は enter ではなく exit に数える。
     登録表に無い名前も落とさず数え、registered: false を付ける。曲名・歌詞は入れない。
+    first_t＝その部品が画に出始める時刻：入り・構図・装飾などは行の開始／保持は入りが終わった時刻（hold_start(c) が返す。渡さなければ行の開始）／
+      退場は退場が始まる時刻＝行の終わり − 退場の長さ（exit_start(c) が返す。渡さなければ行の終わり。erase は行の終わり − 8 フレーム）／
+      つなぎは境目（trans＝[(名前, 境目の時刻)]。単位は、そのつなぎに入る行）／着地の白は着地の時刻。
     items：direction の行ごとの項目（行番号 1 始まり → 項目の dict）。interludes：[(開始, 終了, 効果名)]（interludes_named＝名指し）。
     points：[(kind, 開始秒)]。wipes：背景のワイプが画に出る行の番号の集合。layers：[(群, 名前, 開始秒)]（網点・背景の質感・裏写りなど。単位は層）。
     page_groups：direction.page.groups（送りの group の項目を数えるため）"""
@@ -267,6 +314,8 @@ def collect_used(cuts, items=None, interludes=(), points=(), *, has_direction=Fa
             return has_direction and any(it.get(k) is not None and it.get(k) is not False for k in keys)
 
         t = c["start"]
+        t_hold = t if hold_start is None else hold_start(c)
+        t_exit = c["end"] if exit_start is None else exit_start(c)
         motion = c.get("motion")
         erase_on = motion == "erase" and _exit_base(c.get("exit")) in (None, "fade")
         seen = []
@@ -275,15 +324,15 @@ def collect_used(cuts, items=None, interludes=(), points=(), *, has_direction=Fa
                 seen.append(n)
                 add("enter", n, t, nm("entrance"))
         add("layout", c.get("layout"), t, nm("layout"))
-        add("hold", c.get("hold"), t, nm("hold"))
+        add("hold", c.get("hold"), t_hold, nm("hold"))
         ex = c.get("exit")
         if erase_on:
-            add("exit", "erase", t, nm("entrance"))
+            add("exit", "erase", t_exit, nm("entrance"))
         elif ex is None:
-            add("exit", "fade", t, False, by_default=True)
+            add("exit", "fade", t_exit, False, by_default=True)
         else:
             base = _exit_base(ex)
-            add("exit", base, t, nm("exit"), by_default=(ex == "fade"))
+            add("exit", base, t_exit, nm("exit"), by_default=(ex == "fade"))
         add("decor", c.get("decor"), t, nm("decor"))
         add("treat", c.get("texture"), t, False)
         if c.get("emphasis"):
@@ -299,7 +348,7 @@ def collect_used(cuts, items=None, interludes=(), points=(), *, has_direction=Fa
             add("bg", bgfx.split(":", 1)[1] if bgfx.startswith("pattern:") else bgfx, t, False)
         add("cam", c.get("camera"), t, False)
         if c.get("flash"):
-            add("fx", "flash", t, False)
+            add("fx", "flash", c.get("land", t), False)
         add("under", c.get("under"), t, False)
         if c["index"] in wipes:
             add("wipe", c.get("wipe") or "straight", t, False)
@@ -319,6 +368,8 @@ def collect_used(cuts, items=None, interludes=(), points=(), *, has_direction=Fa
                     add("page", opt, t, has_direction)
     for t0, _t1, name in interludes:
         add("fx", name, t0, interludes_named)
+    for name, t0 in trans:
+        add("trans", name, t0, has_direction)       # direction で名指しした行にだけ掛かる
     for kind, t0 in points:
         add("points", kind, t0, has_direction)
     for group, name, t0 in layers:
@@ -439,10 +490,23 @@ def verify():
     same("cam（kinetic.CAMERA_MOVES ＋ punch・drift・still）", names("cam"), tuple(kinetic.CAMERA_MOVES) + ("punch", "drift", "still"))
     same("fx（間奏の効果）", [n for n in names("fx") if n != "flash"], kinetic.INTERLUDE_EFFECTS)
     same("points（kinetic_points.KINDS）", names("points"), kinetic_points.KINDS)
+    import kinetic_trans
+
+    same("trans（採用 ＝ kinetic_trans.KINDS）", [n for n in names("trans") if PARTS["trans"][n]["status"] == "採用"], kinetic_trans.KINDS)
+    same("trans（direction で名指しできる ＝ 採用）", names("trans", direction=True), [n for n in names("trans") if PARTS["trans"][n]["status"] == "採用"])
+    for n in names("trans"):
+        if PARTS["trans"][n]["status"] != "採用" and not PARTS["trans"][n]["note"]:
+            bad.append(f"trans '{n}' は作っていないのに理由（note）がありません")
+    miss = sorted(set(kinetic_trans.KINDS) - set(kinetic_trans.DEFAULT_SEC))
+    if miss:
+        bad.append(f"kinetic_trans.DEFAULT_SEC に無いつなぎ {miss}")
     for n in names("bg"):
         if n != "duotone" and kinetic_bg.pattern_mask(n, 0.0, 0.0, 0) is None:
             bad.append(f"bg '{n}' が kinetic_bg.pattern_mask で None を返します（模様の実体がありません）")
     # direction の項目の置き場（look.py の許可リストが表から作られていること）
+    for k_ in ("trans", "trans_sec"):
+        if k_ not in look.LINE_ITEM_KEYS:
+            bad.append(f"direction の行の項目 {k_} が look.LINE_ITEM_KEYS にありません")
     for group, keys, label in (("item", look.LINE_ITEM_KEYS, "look.LINE_ITEM_KEYS"),
                                ("page", look.PAGE_GROUP_OPTIONAL_KEYS | look.PAGE_TOP_KEYS, "look.PAGE_GROUP_OPTIONAL_KEYS ＋ PAGE_TOP_KEYS"),
                                ("layer", look.DIRECTION_TOP_KEYS, "look.DIRECTION_TOP_KEYS")):
@@ -523,6 +587,14 @@ def selftest():
         bad.append(f"exit:fade は 4 行のうち 1 行が名指しのはずです: {f2}")
     if get(d, "exit", "erase")["source"] != "direction":
         bad.append("entrance: erase で名指しした erase は direction のはずです")
+    # first_t：退場・保持は画に出る時刻、つなぎは境目
+    tc = collect_used([cut(1, exit="fade", hold="breathe")], hold_start=lambda c: c["start"] + 0.2,
+                      exit_start=lambda c: c["end"] - 0.1, trans=[("push", 5.0)], has_direction=True)
+    if get(tc, "exit", "fade")["first_t"] != 1.9 or get(tc, "hold", "breathe")["first_t"] != 1.2:
+        bad.append(f"first_t（退場は終わり − 長さ、保持は入りの後）が違います: {get(tc, 'exit', 'fade')} {get(tc, 'hold', 'breathe')}")
+    tr_ = get(tc, "trans", "push")
+    if not tr_ or tr_["first_t"] != 5.0 or tr_["n"] != 1 or tr_["unit"] != "行" or tr_["source"] != "direction":
+        bad.append(f"trans の数え方が違います: {tr_}")
     w = collect_used([cut(1, wipe="torn"), cut(2, wipe="circle")], wipes=[2])
     if list(w.get("wipe", {})) != ["circle"]:
         bad.append(f"ワイプは背景が替わる行だけ数えるはずです: {w.get('wipe')}")
