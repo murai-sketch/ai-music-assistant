@@ -3829,7 +3829,10 @@ class KineticRenderer:
                     break
         for j in range(n - 1):
             c, nx = self.plan[j], self.plan[j + 1]
-            if c["end"] >= nx["start"] - 1e-6:
+            # つなぎを置いた境目は、前の行の終わりが次の行の開始より TRANS_GAP_SEC 未満だけ早くても（空きがあっても）入れ替わりと同じに延ばす。
+            # 延ばさないと、前の行が空きのあいだ消え、つなぎの始まりで A として1フレーム戻る（瞬き）
+            gap_trans = bool(nx.get("trans")) and 0 < nx["start"] - c["end"] < TRANS_GAP_SEC
+            if c["end"] >= nx["start"] - 1e-6 or gap_trans:
                 self.handoff[j + 1] = self.seen_at[j + 1]
                 self.shown_until[j] = self.seen_at[j + 1]
                 self.frozen_t[j] = min(c["end"], nx["start"])
