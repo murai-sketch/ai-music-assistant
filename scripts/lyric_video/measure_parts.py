@@ -1,17 +1,32 @@
 """部品が実際に画に出ているかを数字で確かめる。
-同じ時刻を「その部品あり」「なし」で描いて、違うピクセルの割合（%）を出す。0% なら、その部品は描けていない。
+同じ時刻を「その部品あり」「なし」で描いて、違うピクセルの割合（%）を出す。
+
+差の見方（RGB の各チャネルの差の最大値 d を画素ごとに取る）：
+  見える    d >= 2 の画素の割合（%）。合否はこちら。0% なら「見えない」
+  はっきり  d > 24 の画素の割合（%）。参考値
+  maxΔ     d の最大値。0 は「本当に何も描いていない」、0 より大きいのに見える側が 0% は「薄い（差はあるが 2 に届かない）」
+状態：ok（見える側が 0% でない）／zero（maxΔ が 0＝描いていない）／thin（薄い）／skip（この曲では測れない。理由を出す）／error（描画で例外）
 
 使い方（scripts/lyric_video で実行）：
   measure_parts.py <背景画像> <音源ハッシュ>                      既定の部品（fall/drift/breathe/wave/jitter/long_shadow）を、プランで使っている行で測る
   measure_parts.py <背景画像> <音源ハッシュ> --part exit:fall     指定した部品を測る（複数回書ける。群:名前。群は kinetic_parts の群）
   measure_parts.py <背景画像> <音源ハッシュ> --all                登録表の全部品を一巡し、0% の部品と、測れない部品を最後に一覧で出す
+  measure_parts.py <背景画像> <音源ハッシュ> --all --group exit --group hold   群を絞る（複数回書ける）
+  --look <テーマ名>      direction.json が無い曲でテーマだけ使っているとき、そのテーマ名（direction があれば direction の look、無ければプランの md の1行目から読む）
+  --duration <秒>        曲の長さ。direction の曲で省くと、最後の行の終わり + 6 秒で代用する（出力の頭に「推定」と出す）
 
+曲ごとに、本番と同じ道（テーマ・書体・direction・点の層）で描く。direction.json がある曲はテーマ付きの道を通る。
+テーマ付きの道は背景が単色（＋紙の粒）なので、背景カメラ（cam）・背景の模様と二色化（bg）・ワイプ（wipe）は画に出ない。それらは「測れない」と理由を出す。
 プランでその部品を使っている行があればその行で測る。無ければ、使える行に仮付けして測る（「仮付け」と出す）。
-行の項目がプランに無い部品（点の層・間奏の効果・つなぎ）と、仮付けに追加の指定が要る部品（karaoke・carry）は「測れない」と出す。
-背景カメラ（cam）・背景の模様（bg）は背景画像に掛かるので、<背景画像> には模様のある画像を渡す（なめらかな画像だと差が閾値に届かず 0% に出る）。"""
+適した行が無いときは、条件を黙って落とさず「測れない」と理由を出す（背景の絵が無い曲で bg:duotone や cam を測れない、など）。
+行の項目が値の指定を要する部品（item／page／layer／点の層・間奏の効果・karaoke・carry など）は「測れない」と出す。
+背景カメラ・背景の模様は背景画像に掛かるので、<背景画像> には模様のある画像を渡す（なめらかな画像だと差が小さく出る）。"""
 import argparse
+import contextlib
 import copy
+import io
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -25,35 +40,103 @@ import kinetic_parts
 from styles import DEFAULT_STYLE, get_style
 
 LEGACY = ("fall", "drift", "breathe", "wave", "jitter", "long_shadow")
+VISIBLE = 2     # 見える：RGB の差の最大値がこれ以上
+CLEAR = 24      # はっきり：これより大きい
 
 # 群 → (プランの項目, 「なし」の値)。値の入れ方が単純なものだけ。ここに無い群・部品は「測れない」
 FIELD = {"enter": ("entrance", "cut"), "hold": ("hold", None), "exit": ("exit", "swap"), "decor": ("decor", None),
-         "layout": ("layout", "center"), "cam": ("camera", "still")}
+         "layout": ("layout", "center"), "cam": ("camera", "still"), "under": ("under", None), "wipe": ("wipe", None)}
+# ワイプの「なし」は別の種類にする（全行が値を持つので None にできない）
+WIPE_OTHER = {"straight": "circle", "circle": "straight", "torn": "straight"}
 # 仮付けに追加の指定が要る（テーマ・単語時刻・carry の指定など）ので測れない部品
 NEEDS_EXTRA = {("enter", "karaoke"), ("hold", "carry"), ("treat", "bouten"), ("treat", "read_ink")}
+# 値の指定（向き・秒・group の範囲など）が要る群。この道具では測れない
+NEEDS_VALUE_GROUPS = ("item", "page", "layer", "points", "trans")
+# テーマ付きの道（単色の背景）を通らない群
+BACKGROUND_GROUPS = ("cam", "bg", "wipe")
 
 
-def load(image, hash_):
-    work = HERE / "_work" / hash_
-    data = json.load(open(work / "kinetic_plan.json"))
-    beats = json.load(open(work / "beats.json"))
-    beats = beats["beats"] if isinstance(beats, dict) and "beats" in beats else beats
-    return data, beats, get_style(DEFAULT_STYLE)
+class NotMeasurable(Exception):
+    pass
+
+
+def theme_name_from_md(work):
+    """kinetic_plan.md の1行目 `<!-- 見た目: 名前（…） -->` からテーマ名を読む。無ければ None"""
+    p = Path(work) / "kinetic_plan.md"
+    if not p.exists():
+        return None
+    m = re.search(r"見た目:\s*(\S+?)（", p.read_text(encoding="utf-8").split("\n", 1)[0])
+    return m.group(1) if m else None
+
+
+def build_look(work, plan, look_name=None, duration=None):
+    """曲ごとの見た目（本番の prepare_plan が返す runtime と同じ形）。テーマ・direction が無い曲は (style, None, 注記)。
+    プランは作り直さない（手で直したプランをそのまま測る）。戻り値 (style, runtime か None, 注記の文)"""
+    import look
+
+    style = get_style(DEFAULT_STYLE)
+    direction = look.load_direction(work)
+    name = look_name or (direction or {}).get("look") or theme_name_from_md(work)
+    if direction is None and not name:
+        return style, None, "テーマ: なし／direction: なし（従来の道）"
+    theme = look.load_theme(name) if name else None
+    fonts = look.resolve_theme_fonts(theme) if theme else {}
+    note_dur = "未指定"
+    if direction is not None:
+        style = dict(style, hold_mode="sung_end")     # prepare_plan と同じ（direction のある曲は歌い終わり方式）
+        if duration is None:
+            duration = plan[-1]["end"] + 6.0
+            note_dur = f"推定 {duration:.1f}秒（最後の行の終わり + 6 秒）"
+        else:
+            note_dur = f"{duration:.1f}秒"
+    rt = {"style": style, "look": name, "theme": theme, "fonts": fonts, "direction": direction is not None,
+          "direction_data": direction, "variant": None, "duration": duration, "cache_dir": str(work)}
+    where = f"テーマ: {name}／direction: {'あり' if direction is not None else 'なし'}／duration: {note_dur}"
+    return style, rt, where
 
 
 class Meter:
-    def __init__(self, image, hash_):
+    def __init__(self, image, hash_, look_name=None, duration=None):
         self.image = image
-        self.data, self.beats, self.style = load(image, hash_)
+        work = HERE / "_work" / hash_
+        if not (work / "kinetic_plan.json").exists():
+            raise FileNotFoundError(f"kinetic_plan.json が無いため測れません（{work.name}）")
+        if not (work / "beats.json").exists():
+            raise FileNotFoundError(f"beats.json が無いため測れません（{work.name}）。この曲は拍が取れていないので、先に拍を作ってください")
+        self.data = json.load(open(work / "kinetic_plan.json"))
+        beats = json.load(open(work / "beats.json"))
+        self.beats = beats["beats"] if isinstance(beats, dict) and "beats" in beats else beats
         self.plan = self.data["plan"]
+        self.style, self.rt, self.where = build_look(work, self.plan, look_name, duration)
+        self.themed = bool(self.rt and self.rt.get("theme"))
+        if self.rt and self.rt.get("direction_data") is not None:
+            import look
+
+            look.check_direction(self.rt["direction_data"], len(self.data.get("alignment") or self.plan))
+
+    def header(self):
+        pts = ""
+        if self.rt and self.rt.get("direction_data") is not None:
+            r = self.renderer(self.plan)
+            pts = f"／点の層 {len(r.points)} 件／描画器の themed: {r.themed}"
+        return f"[曲] 行 {len(self.plan)}／{self.where}／themed: {'True' if self.themed else 'False'}{pts}"
+
+    def renderer(self, plan):
+        rt = None if self.rt is None else dict(self.rt)
+        return kinetic.KineticRenderer(self.image, plan, self.beats, self.style, duration=(rt or {}).get("duration"),
+                                       backgrounds=self.data.get("backgrounds"), look=rt)
+
+    @staticmethod
+    def stats(ra, rb, t):
+        """(見える %, はっきり %, maxΔ)。RGB の各チャネルの差の最大値で見る"""
+        a = np.asarray(ra.frame_at(t).convert("RGB"), dtype=np.int16)
+        b = np.asarray(rb.frame_at(t).convert("RGB"), dtype=np.int16)
+        d = np.abs(a - b).max(axis=2)
+        return float((d >= VISIBLE).mean() * 100), float((d > CLEAR).mean() * 100), int(d.max())
 
     def diff_ratio(self, plan_a, plan_b, t):
-        bg = self.data.get("backgrounds")
-        ra = kinetic.KineticRenderer(self.image, plan_a, self.beats, self.style, backgrounds=bg)
-        rb = kinetic.KineticRenderer(self.image, plan_b, self.beats, self.style, backgrounds=bg)
-        a = np.asarray(ra.frame_at(t).convert("L"), dtype=np.int16)
-        b = np.asarray(rb.frame_at(t).convert("L"), dtype=np.int16)
-        return float((np.abs(a - b) > 24).mean() * 100)
+        """（旧名の入口）見える側の割合だけ返す"""
+        return self.stats(self.renderer(plan_a), self.renderer(plan_b), t)[0]
 
     def apply(self, group, name, cut, on):
         """cut に部品を付ける／外す（on=False は「なし」の値）。付けられない部品は None を返す"""
@@ -70,6 +153,12 @@ class Meter:
             cut["bgfx"] = (name if name == "duotone" else f"pattern:{name}") if on else None
         elif group == "fx" and name == "flash":
             cut["flash"] = bool(on)
+        elif group == "exit" and name == "erase":
+            # 退場の動き。motion が erase で、退場が fade のときだけ右から消える。「なし」は motion を別の値にする
+            cut["motion"] = "erase" if on else "cut"
+            cut["exit"] = "fade"
+        elif group == "wipe":
+            cut["wipe"] = name if on else WIPE_OTHER[name]
         elif group in FIELD:
             key, off = FIELD[group]
             cut[key] = name if on else off
@@ -80,17 +169,21 @@ class Meter:
         return cut
 
     def uses(self, group, name, cut):
-        c = self.apply(group, name, copy.deepcopy(cut), True)
-        if c is None:
-            return False
         if group == "treat" and name in ("emphasis", "koma"):
             return bool(cut.get(name))
+        if group == "treat":
+            return cut.get("texture") == name
         if group == "bg":
             return cut.get("bgfx") == (name if name == "duotone" else f"pattern:{name}")
         if group == "fx":
             return bool(cut.get("flash"))
-        key = FIELD[group][0] if group in FIELD else "texture"
-        return cut.get(key) == name
+        if group == "exit" and name == "erase":
+            return cut.get("motion") == "erase" and cut.get("exit") in (None, "fade")
+        if group == "wipe":
+            return cut.get("wipe") == name
+        if group in FIELD:
+            return cut.get(FIELD[group][0]) == name
+        return False
 
     def times(self, group, name, cut):
         dur = cut["end"] - cut["start"]
@@ -104,74 +197,137 @@ class Meter:
             bt = [b for b in self.beats if isinstance(b, (int, float)) and cut["start"] + 0.4 < b < cut["end"] - 0.5]
             b0 = bt[0] if bt else cut["start"] + dur * 0.5
             return [("拍の0.2秒後", b0 + 0.2), ("拍の0.4秒後", b0 + 0.4), ("止まっている間", cut["start"] + dur * 0.5)]
+        if group == "exit" and name == "erase":
+            # 行の終わりの 8 フレームで右から消える
+            return [("消え始め", cut["end"] - 7.5 / kinetic.FPS), ("消えの半ば", cut["end"] - 4 / kinetic.FPS), ("終わり", cut["end"] - 0.02)]
         if group == "exit":
             out = max(min(dur * 0.3, 0.55), 0.14)
             return [("退場の直前", cut["end"] - out - 0.05), ("退場の半ば", cut["end"] - out / 2), ("終わり", cut["end"] - 0.02)]
         if group == "hold":
             return [("入りの直後", cut["start"] + 0.1), ("止まっている間", cut["start"] + dur * 0.5)]
+        if group == "wipe":
+            # 背景が替わる行の頭の 5 フレームがワイプ。p=0.4 と 0.8
+            return [("ワイプの途中", cut["start"] + 2 / kinetic.FPS), ("ワイプの終わり近く", cut["start"] + 4 / kinetic.FPS)]
         if group == "enter":
             e = kinetic.ENTRANCE_FRAMES.get(name, 6) / kinetic.FPS
-            ts = [("入りの途中", cut["start"] + max(e * 0.5, 0.02)), ("止まっている間", cut["start"] + dur * 0.5)]
-            if name == "erase":
-                ts.append(("退場の終わり（右から消える）", cut["end"] - 0.03))
-            return ts
+            return [("入りの途中", cut["start"] + max(e * 0.5, 0.02)), ("止まっている間", cut["start"] + dur * 0.5)]
         return [("止まっている間", cut["start"] + dur * 0.5)]
 
-    def pick_cut(self, group, name):
-        """(行, 仮付けか)。プランで使っている最初の行。無ければ使える行に仮付け"""
-        for c in self.plan:
-            if not c.get("hidden") and self.uses(group, name, c):
-                return c, False
+    def suitable(self, group, name, i, c):
+        """この行で、この部品の差が画に出うるか。(はい／いいえ, 満たさない条件の文)"""
+        if c.get("hidden"):
+            return False, "字幕に出さない行"
         need = 1.5 if group in ("exit", "hold") else 1.0
-        cands = [c for c in self.plan if not c.get("hidden") and c["end"] - c["start"] >= need
-                 and not c.get("vertical_typeset") and c.get("layout") != "vertical" and c.get("entrance") != "karaoke"]
+        if c["end"] - c["start"] < need:
+            return False, f"行の長さが {need} 秒未満"
+        if c.get("vertical_typeset") or c.get("layout") == "vertical":
+            return False, "縦組みの行"
+        if c.get("entrance") == "karaoke":
+            return False, "karaoke の行"
         if group == "cam" or (group == "bg" and name == "duotone"):
-            # 背景カメラ・二色化は背景の画像に掛かる。背景が写真の行で測る（単色の行では見えない）。背景画像は模様のある画像を渡すこと
-            cands = [c for c in cands if c["bg"] == "image"] or cands
+            # 背景カメラ・二色化は背景の画像に掛かる。背景が写真の行で測る（単色の行では見えない）
+            if c["bg"] != "image":
+                return False, "背景が絵の行ではない（カメラ・二色化は背景の絵に掛かる）"
         elif (group == "treat" and name == "long_shadow") or group == "bg":
-            cands = [c for c in cands if c["bg"] != "image" and c.get("decor") is None] or cands
-        if group == "decor" and name == "kanji":
-            cands = [c for c in cands if any(kinetic_fx._is_kanji(ch) for ch in c["text"])]
-            if not cands:
-                return None, True
-        if not cands:
-            cands = [c for c in self.plan if not c.get("hidden")]
-        return (cands[0] if cands else None), True
+            if c["bg"] == "image" or c.get("decor") is not None:
+                return False, "背景が単色で装飾が無い行ではない"
+        if group == "treat" and name == "koma" and not kinetic.ENTRANCE_FRAMES.get(c.get("entrance"), 0):
+            return False, "入りの動きが無い行（コマ打ちは入りの動きを刻む。cut は動かない）"
+        if group == "decor" and name == "kanji" and not any(kinetic_fx._is_kanji(ch) for ch in c["text"]):
+            return False, "漢字を含む行ではない"
+        if group == "wipe" and self._prev_bg(i) == c["bg"]:
+            return False, "背景が替わる行ではない（ワイプは背景が替わる行の頭だけ）"
+        return True, ""
+
+    def _prev_bg(self, i):
+        """ワイプの元の背景（描画器と同じ決め方）。plan 全体（hidden を含む）の並びで、隣の行を見る"""
+        if i > 0 and self.plan[i]["start"] - self.plan[i - 1]["end"] <= kinetic.GAP_FOR_REST:
+            return self.plan[i - 1]["bg"]
+        return "image"
+
+    def pick_cuts(self, group, name):
+        """([(行, 仮付けか)…], 理由)。条件を満たす行を、プランで使っている行 → 満たす行（仮付け）の順に並べる。
+        満たす行が無ければ ([], 満たさなかった理由)＝条件を黙って落とさない"""
+        why = {}
+        ok = []
+        for i, c in enumerate(self.plan):
+            good, reason = self.suitable(group, name, i, c)
+            if good:
+                ok.append(c)
+            else:
+                why[reason] = why.get(reason, 0) + 1
+        used = [(c, False) for c in ok if self.uses(group, name, c)]
+        rest = [(c, True) for c in ok if not self.uses(group, name, c)]
+        return used + rest, "、".join(f"{k} {v}行" for k, v in sorted(why.items(), key=lambda kv: -kv[1])[:3])
 
     def measure(self, group, name):
-        """戻り値 (状態, 文)。状態：ok / zero（0%） / skip（測れない） / error"""
+        """戻り値 (状態, 文)。状態：ok / zero / thin / skip（測れない） / error"""
+        import look
+
         label = f"{group}:{name}"
+        if group in NEEDS_VALUE_GROUPS:
+            return "skip", f"{label}: 測れない（値の指定が要る部品。この道具では仮付けできない）"
         if (group, name) in NEEDS_EXTRA:
             return "skip", f"{label}: 測れない（仮付けに追加の指定が要る）"
         if group in FIELD and FIELD[group][1] == name:
             return "skip", f"{label}: 測れない（「なし」の値と同じ名前。差は出ない）"
-        cut, provisional = self.pick_cut(group, name)
-        if cut is None:
-            return "skip", f"{label}: 測れない（仮付けできる行が無い。例：漢字を含む行が無い曲）"
-        if cut is None or self.apply(group, name, copy.deepcopy(cut), True) is None:
+        if group == "fx" and name != "flash":
+            return "skip", f"{label}: 測れない（間奏の効果。間奏の区間で測る必要がある）"
+        if self.themed and group in BACKGROUND_GROUPS:
+            return "skip", f"{label}: 測れない（テーマ付きの曲の背景は単色で、{group} は画に出ない）"
+        cands, why = self.pick_cuts(group, name)
+        if not cands:
+            return "skip", f"{label}: 測れない（この曲に、測れる行が無い。満たさなかった条件：{why}）"
+        if self.apply(group, name, copy.deepcopy(cands[0][0]), True) is None:
             return "skip", f"{label}: 測れない（行の項目がプランに無い、または対応する行が無い）"
-        idx = self.plan.index(cut)
-        on = copy.deepcopy(self.plan)
-        off = copy.deepcopy(self.plan)
-        # カメラと背景の模様はショット単位（build_plan がショットごとに決める）。同じショットの全行に付け外しする
-        same_shot = [i for i, c in enumerate(self.plan) if c.get("shot") == cut.get("shot")] if group in ("cam", "bg") else [idx]
-        for i in same_shot:
-            self.apply(group, name, on[i], True)
-            self.apply(group, name, off[i], False)
-        vals = []
-        try:
-            for tname, t in self.times(group, name, cut):
-                vals.append((tname, self.diff_ratio(on, off, t)))
-        except Exception as e:  # noqa: BLE001 描けない部品を一覧に出すために止めない
-            return "error", f"{label}: 描画で例外 {type(e).__name__}: {e}"
-        tag = "（仮付け）" if provisional else ""
-        text = f"#{cut['index']} {label}{tag} dur={cut['end'] - cut['start']:.2f}s: " + ", ".join(f"{n} {v:.2f}%" for n, v in vals)
-        return ("zero" if max(v for _n, v in vals) == 0 else "ok"), text
+        stopped = []
+        for cut, provisional in cands[:16]:
+            idx = self.plan.index(cut)
+            on = copy.deepcopy(self.plan)
+            off = copy.deepcopy(self.plan)
+            # カメラと背景の模様はショット単位（build_plan がショットごとに決める）。同じショットの全行に付け外しする
+            same_shot = [i for i, c in enumerate(self.plan) if c.get("shot") == cut.get("shot")] if group in ("cam", "bg") else [idx]
+            for i in same_shot:
+                self.apply(group, name, on[i], True)
+                self.apply(group, name, off[i], False)
+            vals = []
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):     # 描画器の注記（書体・延長など）は出さない
+                    ra, rb = self.renderer(on), self.renderer(off)
+                    for tname, t in self.times(group, name, cut):
+                        vals.append((tname,) + self.stats(ra, rb, t))
+            except look.LookError as e:
+                # 本番の検査（安全域・下限など）が、この行への仮付けを止めた。別の行で測り直す
+                stopped.append(f"#{cut['index']}: {str(e)[:60]}")
+                continue
+            except Exception as e:  # noqa: BLE001 描けない部品を一覧に出すために止めない
+                return "error", f"{label}: 描画で例外 {type(e).__name__}: {e}"
+            tag = "（仮付け）" if provisional else ""
+            if stopped:
+                tag += f"（先に試した {len(stopped)} 行は本番の検査が止めた）"
+            text = (f"#{cut['index']} {label}{tag} dur={cut['end'] - cut['start']:.2f}s: "
+                    + ", ".join(f"{n} 見える{v:.2f}%／はっきり{c:.2f}%／maxΔ{m}" for n, v, c, m in vals))
+            return judge(vals), text
+        return "skip", f"{label}: 測れない（試した {len(stopped)} 行すべてで本番の検査が止めた：{stopped[0]}）"
+
+
+def judge(vals):
+    """vals＝[(時刻の名前, 見える%, はっきり%, maxΔ)]。表示（小数 2 桁）と判定を揃える"""
+    if max(m for _n, _v, _c, m in vals) == 0:
+        return "zero"
+    if max(round(v, 2) for _n, v, _c, _m in vals) == 0:
+        return "thin"
+    return "ok"
 
 
 def legacy(meter):
     """今までの既定：プランで使っている fall/drift/breathe/wave/jitter/long_shadow を測る。long_shadow は無ければサビの単色背景に仮付け"""
     plan = meter.plan
+
+    def show(label, on, off, ts):
+        ra, rb = meter.renderer(on), meter.renderer(off)
+        print(f"{label}: " + ", ".join("{} 見える{:.2f}%／はっきり{:.2f}%／maxΔ{}".format(n, *meter.stats(ra, rb, t)) for n, t in ts))
+
     done = set()
     forced = [c for c in plan if c["level"] == 3 and c["bg"] != "image" and c["end"] - c["start"] >= 0.8]
     if forced and not any(c.get("texture") == "long_shadow" for c in plan):
@@ -179,7 +335,7 @@ def legacy(meter):
         on = copy.deepcopy(plan)
         on[plan.index(c)]["texture"] = "long_shadow"
         t = c["start"] + (c["end"] - c["start"]) * 0.5
-        print(f"#{c['index']} texture=long_shadow（仮付け）: 止まっている間 {meter.diff_ratio(on, plan, t):.2f}%")
+        show(f"#{c['index']} texture=long_shadow（仮付け）", on, plan, [("止まっている間", t)])
     for c in plan:
         for key in ("exit", "hold", "texture"):
             v = c.get(key)
@@ -195,7 +351,7 @@ def legacy(meter):
                     ts = [("入りの直後", c["start"] + 0.1), ("止まっている間", c["start"] + dur * 0.5)]
                 else:
                     ts = [("止まっている間", c["start"] + dur * 0.5)]
-                print(f"#{c['index']} {key}={v} dur={dur:.2f}s: " + ", ".join(f"{n} {meter.diff_ratio(plan, off, t):.2f}%" for n, t in ts))
+                show(f"#{c['index']} {key}={v} dur={dur:.2f}s", plan, off, ts)
 
 
 def main():
@@ -204,14 +360,26 @@ def main():
     ap.add_argument("hash")
     ap.add_argument("--part", action="append", metavar="群:名前", help="測る部品（複数可）")
     ap.add_argument("--all", action="store_true", help="登録表の全部品を一巡して、0% と測れないものを一覧で出す")
+    ap.add_argument("--group", action="append", metavar="群", help="--all の対象を群に絞る（複数可）")
+    ap.add_argument("--look", metavar="テーマ名", help="direction.json が無い曲でテーマだけ使っているときのテーマ名")
+    ap.add_argument("--duration", type=float, metavar="秒", help="曲の長さ（direction の曲で省くと最後の行の終わり + 6 秒）")
     args = ap.parse_args()
-    meter = Meter(args.image, args.hash)
+    for g in args.group or []:
+        if g not in kinetic_parts.GROUPS:
+            print(f"[ERROR] --group {g}: 群にありません（{', '.join(kinetic_parts.GROUPS)}）")
+            return 2
+    try:
+        meter = Meter(args.image, args.hash, look_name=args.look, duration=args.duration)
+    except FileNotFoundError as e:
+        print(f"[ERROR] {e}")
+        return 2
+    print(meter.header())
     if not args.part and not args.all:
         legacy(meter)
         return 0
     targets = []
     if args.all:
-        targets = [(g, n) for g in kinetic_parts.GROUPS for n in kinetic_parts.names(g)]
+        targets = [(g, n) for g in kinetic_parts.GROUPS if not args.group or g in args.group for n in kinetic_parts.names(g)]
     for spec in args.part or []:
         g, _, n = spec.partition(":")
         if g not in kinetic_parts.GROUPS or not kinetic_parts.is_registered(g, n):
@@ -219,16 +387,17 @@ def main():
             return 2
         if (g, n) not in targets:
             targets.append((g, n))
-    summary = {"ok": [], "zero": [], "skip": [], "error": []}
+    summary = {"ok": [], "zero": [], "thin": [], "skip": [], "error": []}
     for g, n in targets:
         state, text = meter.measure(g, n)
         summary[state].append(f"{g}:{n}")
         print(f"[{state}] {text}")
-    print(f"\n合計 {len(targets)} 部品：画に出ている {len(summary['ok'])}／0%（描けていない）{len(summary['zero'])}／測れない {len(summary['skip'])}／例外 {len(summary['error'])}")
-    for k, label in (("zero", "0% の部品"), ("skip", "測れない部品"), ("error", "例外の部品")):
+    print(f"\n合計 {len(targets)} 部品：画に出ている {len(summary['ok'])}／描いていない（maxΔ 0）{len(summary['zero'])}／薄い（差はあるが見えない側が 0%）{len(summary['thin'])}"
+          f"／測れない {len(summary['skip'])}／例外 {len(summary['error'])}")
+    for k, label in (("zero", "描いていない部品（maxΔ 0）"), ("thin", "薄い部品"), ("skip", "測れない部品"), ("error", "例外の部品")):
         if summary[k]:
             print(f"{label}: {', '.join(summary[k])}")
-    return 1 if summary["zero"] or summary["error"] else 0
+    return 1 if summary["zero"] or summary["thin"] or summary["error"] else 0
 
 
 if __name__ == "__main__":

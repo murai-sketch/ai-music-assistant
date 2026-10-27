@@ -935,9 +935,13 @@ def _lerp(a, b, p):
 
 
 def _exit_fade_sec(name):
-    """exit が "fade:<秒>" なら、その秒数。それ以外は None（"fade" 単体は既定の退場）"""
+    """exit が "fade:<秒>" なら、その秒数。それ以外は None（"fade" 単体は既定の退場。"fade:" に続く数が読めないときも None）"""
     if isinstance(name, str) and name.startswith("fade:"):
-        return max(float(name.split(":", 1)[1]), 1.0 / FPS)
+        try:
+            sec = float(name.split(":", 1)[1])
+        except ValueError:
+            return None    # "fade:" や "fade:abc"：数が読めない。呼ぶ側（apply_direction）が行番号つきの RuntimeError にする
+        return max(sec, 1.0 / FPS)
     return None
 
 
@@ -4492,21 +4496,37 @@ class KineticRenderer:
         path.write_text(self.look_report_text(), encoding="utf-8")
         return path
 
-    def parts_used(self, direction=None):
-        """使った部品の記録（群 → 部品 → {lines, first_t, source}）。プランと direction だけから決まる（描かない・フレームに依存しない）。
-        direction を渡すと、行の項目に書いてある部品は source が direction になる。曲名・歌詞は入れない"""
+    def parts_used(self, direction=None, rng=None):
+        """使った部品の記録 {"range": null か [開始, 終了], "parts": {群 → 部品 → {n, unit, first_t, source, …}}}。
+        プランと direction だけから決まる（描かない・フレームに依存しない。rng は何を書き出したかの印で、中身は変わらない）。
+        数えるのは画に効く使われ方（exit が None の既定の退場・erase など）。direction を使う曲の source は direction／direction_default。
+        テーマ付きの曲の間奏は direction の interludes（自動の find_interludes は描かれない）。曲名・歌詞は入れない"""
         items = None
-        if direction:
+        has_dir = bool(direction)
+        if has_dir:
             items = {i + 1: it for i, it in enumerate(_direction_items(direction, len(self.plan_all)))}
-        return kinetic_parts.collect_used(
-            self.plan, items=items, interludes=self.interludes,
-            points=[(pt["layer"].kind, pt["t0"]) for pt in self.points])
+        layers = [("layer", "halftone", h["t0"]) for h in self.halftone]
+        layers += [("page", "back", bk["t_in"]) for bk in self._backs]
+        if getattr(self, "_backdrops", None) is not None:   # テーマ付きの曲だけが持つ
+            layers += [("layer", "backdrops", min(k[0] for k in rec["level"])) for rec in self._backdrops.items]
+        if self.themed:
+            inter = [(sp["t0"], sp["t1"], sp["kind"]) for sp in self.interlude_spans]
+            wipes = ()
+        else:
+            inter = self.interludes
+            wipes = [c["index"] for k, c in enumerate(self.plan) if self._prev_bg_mode(k) != c["bg"]]
+        parts = kinetic_parts.collect_used(
+            self.plan, items=items, interludes=inter, points=[(pt["layer"].kind, pt["t0"]) for pt in self.points],
+            has_direction=has_dir, interludes_named=self.themed, wipes=wipes, layers=layers,
+            page_groups=((direction or {}).get("page") or {}).get("groups"))
+        return {"range": None if rng is None else [round(float(rng[0]), 3), round(float(rng[1]), 3)], "parts": parts}
 
-    def write_parts_used(self, cache_dir, direction=None):
-        """parts_used.json を cache_dir（_work/<hash>/）に書く。Git の外。同じプラン・direction なら同じ内容（部分書き出しでも全編と同じ）。
-        look_report.md の隣。キャッシュではなく毎回作り直す記録なので、捨て方の流儀は増えない"""
-        path = Path(cache_dir) / "parts_used.json"
-        path.write_text(json.dumps(self.parts_used(direction), ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    def write_parts_used(self, cache_dir, direction=None, rng=None):
+        """parts_used.json を cache_dir（_work/<hash>/）に書く。Git の外。全編は parts_used.json（range は null）、
+        部分書き出しは parts_used.part.json（range に区間）。全編の記録を部分区間の書き出しで上書きしない（look_report と同じ流儀）。
+        キャッシュではなく毎回作り直す記録なので、捨て方の流儀は増えない"""
+        path = Path(cache_dir) / ("parts_used.json" if rng is None else "parts_used.part.json")
+        path.write_text(json.dumps(self.parts_used(direction, rng), ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
         return path
 
     def motion_entries(self):
@@ -4746,6 +4766,12 @@ class KineticRenderer:
             found = found[1:] if t >= self.handoff[found[1]] else found[:1]
         return found
 
+    def _prev_bg_mode(self, k):
+        """カット k の頭で、背景が何から替わるか（間が空いていれば画像）。ワイプが画に出るのは、これが自分の背景と違う行"""
+        if k > 0 and self.plan[k]["start"] - self.plan[k - 1]["end"] <= GAP_FOR_REST:
+            return self.plan[k - 1]["bg"]
+        return "image"
+
     def _bg_mode_at(self, t):
         k = bisect.bisect_right(self.starts, t) - 1
         if k < 0:
@@ -4755,9 +4781,7 @@ class KineticRenderer:
         next_start = self.plan[k + 1]["start"] if k + 1 < len(self.plan) else float("inf")
         if t > c["end"] and next_start - c["end"] > INTERLUDE_MIN:
             return "image", None, 1.0
-        prev = "image"
-        if k > 0 and c["start"] - self.plan[k - 1]["end"] <= GAP_FOR_REST:
-            prev = self.plan[k - 1]["bg"]
+        prev = self._prev_bg_mode(k)
         p = (t - c["start"]) * FPS / 5
         if prev != mode and p < 1:
             return mode, prev, max(p, 0.0)
@@ -4945,7 +4969,7 @@ def render_kinetic(image_path, audio_path, plan, beats, style, output_path, prog
     if renderer.themed and (look or {}).get("direction") and (look or {}).get("cache_dir"):
         renderer.write_look_report(look["cache_dir"], part=partial)   # 部分書き出しは別ファイル（全編の報告を部分区間の値で上書きしない）
     if (look or {}).get("cache_dir"):
-        renderer.write_parts_used(look["cache_dir"], look.get("direction_data"))   # プランだけで決まる記録なので、部分書き出しでも同じファイル
+        renderer.write_parts_used(look["cache_dir"], look.get("direction_data"), (t0, t1) if partial else None)   # 部分書き出しは別ファイル（全編の記録を上書きしない）
     if t0 > 0 or t1 < song_duration:
         audio = audio.subclipped(t0, t1)
     total = t1 - t0
@@ -5269,8 +5293,8 @@ def apply_direction(plan, direction, vdefaults, alignment=None, words=None, use_
                   "echo": False, "camera": "still", "creep": 0.0, "shake": 0, "land_zoom": 0.0,
                   "beat_zoom": 0.0})
         entrance = it.get("entrance", "cut")
-        if entrance not in kinetic_parts.names("enter", direction=True):
-            raise RuntimeError(f"direction 行{c['index']}: 入り '{entrance}' は未対応です（{', '.join(kinetic_parts.names('enter', direction=True))}）")
+        if entrance not in kinetic_parts.entrance_names(direction=True):
+            raise RuntimeError(f"direction 行{c['index']}: 入り '{entrance}' は未対応です（{', '.join(kinetic_parts.entrance_names(direction=True))}）")
         c["entrance"] = c["motion"] = entrance
         if it.get("layout") is not None:
             if it["layout"] not in kinetic_parts.names("layout", direction=True):

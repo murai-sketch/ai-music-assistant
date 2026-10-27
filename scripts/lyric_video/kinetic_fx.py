@@ -279,7 +279,7 @@ def key_kanji(text):
 # 背景の装飾
 
 # direction の decor で名指しできる名前（Decor の _<名前> メソッドと一致させる。look.validate_direction が検査する）
-DECOR_NAMES = kinetic_parts.names("decor", direction=True)   # 名前の表は kinetic_parts（登録表）
+DECOR_NAMES = kinetic_parts.names("decor", direction=True)   # 登録表の別名。新しい名前はここに足さない（kinetic_parts に足す）
 
 
 class Decor:

@@ -271,24 +271,27 @@ def direction_path(cache_dir):
 
 
 # direction の行の項目（許可リスト）。別名は読み込み時に正式名へ直す（動き §2 R2 は余韻を tail_sec と書く）。
+import kinetic_parts as _parts   # noqa: E402（名前の表。定数だけで、他のモジュールを読み込まない）
+
+# 名前を持つ仕掛け（reveal・step・rule_in・soak・align_to_prev・keep_rows）は登録表の item 群から引く。残りは値や指定の項目
 LINE_ITEM_KEYS = {"voice", "tail", "end", "exit", "entrance", "layout", "hold", "decor",
                   "role", "palette", "accent", "max_px", "tracking",
                   "impact", "land", "karaoke_land", "counter", "solo", "break_after", "min_px", "max_col_chars", "ink", "text_y",
-                  "carry", "accent_rows", "row_roles", "row_lengths", "clear_cap", "karaoke_cap", "align_to_prev", "hidden", "step", "reveal", "bouten", "karaoke_at", "rule_in", "keep_rows",
-                  "col_lengths", "soak", "hold_amp", "hold_hz"}   # soak：歌っている行の染み込み（T39 回2）／hold_amp・hold_hz：hold: breathe の振幅と周期。col_lengths：縦組みの列の字数を直接指定（単一の句が12字を超える行は、組み立て前の段が自動の折りで決まるため break_after では指定できない）
+                  "carry", "accent_rows", "row_roles", "row_lengths", "clear_cap", "karaoke_cap", "hidden", "bouten", "karaoke_at",
+                  "col_lengths", "hold_amp", "hold_hz"} | set(_parts.names("item"))   # soak：歌っている行の染み込み／hold_amp・hold_hz：hold: breathe の振幅と周期。col_lengths：縦組みの列の字数を直接指定（単一の句が12字を超える行は、組み立て前の段が自動の折りで決まるため break_after では指定できない）
 ACCENT_MODES = ("none", "key_word", "fill", "outline", "glow", "rows")   # rows：accent_rows の段だけ差し色（T35 L1）
 ITEM_ALIASES = {"tail_sec": "tail"}
 VOICE_ITEM_KEYS = {"role", "tail", "palette"}
 DIRECTION_TOP_KEYS = {"n_lines", "voices", "lines", "look", "key_word", "bg_transitions",
-                      "impacts", "slam_voice", "karaoke", "counter", "interludes", "vertical", "points", "stack", "page", "safe_area", "halftone", "backdrops"}
+                      "impacts", "slam_voice", "karaoke", "counter", "interludes", "vertical", "points", "safe_area"} | set(_parts.names("layer"))   # stack・page・halftone・backdrops は登録表の layer 群
 CARRY_DIRS = ("down", "up")          # carry（行全体を一定の速さで動かす保持）の向き
 CARRY_KEYS = {"px_s", "dir"}
 STACK_KEYS = {"lines", "dim", "clear_at_line"}   # stack（前の列を残して薄くする）
 STACK_OPTIONAL_KEYS = {"right", "gap"}           # right：最初の行の右端の x（px。指定すると列を右端そろえで左へ並べる）、gap：行と行の間（px。right のときだけ）
 STACK_END = "end"                                # clear_at_line の値：曲の終わりまで残す（最後の字幕に出す行を含む stack だけ）
-PAGE_TOP_KEYS = {"right", "gap", "groups", "back"}       # page（送り。次の行の開始で、前の行を右へ1行分送る）
+PAGE_TOP_KEYS = {"right", "gap", "groups"} | {n for n in _parts.names("page") if _parts.info("page", n)["where"] == "page"}       # page（送り。次の行の開始で、前の行を右へ1行分送る）
 PAGE_GROUP_KEYS = {"lines", "keep", "dims"}      # 必須
-PAGE_GROUP_OPTIONAL_KEYS = {"fade", "shift_sec", "out", "readable", "clear", "enter", "focus", "trace", "soak", "pull"}
+PAGE_GROUP_OPTIONAL_KEYS = {"fade", "shift_sec", "out", "readable"} | {n for n in _parts.names("page") if not _parts.info("page", n)["where"]}
 PULL_KEYS = {"at_line", "back", "sec"}            # 引き戻し（T40 S3）：at_line を歌い始めて送られた前の行が、送りきってから gap の back 割だけ左へ戻る
 SOAK_KEYS = {"from", "sec", "r_max", "opacity"}   # 染み込み（歌っている行の項目 soak）。from＝行の開始からの秒。page の group の soak は from が "stop"（薄れが止まった時刻から）
 BACK_KEYS = {"from_group", "at_line", "blur", "opacity"}              # 裏写り（C2。T39 回3）：必須
