@@ -25,7 +25,9 @@ kinetic_points._crc(種, 境目の番号, 部品の名前, 項目の番号) か�
 """
 
 import math
+import os
 import sys
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 from PIL import Image, ImageDraw
@@ -1055,18 +1057,42 @@ def _lin_tables():
     return _LIN_LUT, _ENC_LUT
 
 
+MEAN_THREADS = max(1, min(4, os.cpu_count() or 1))   # 平均を横の帯に分けて並べて計算する数（1 なら分けない）。結果は帯の数に依らない（画素ごとの計算なので）
+MEAN_BAND_MIN_H = 480                                # この高さ未満の画は分けない（点検用の小さな画）
+_MEAN_POOL = None
+
+
+def _mean_pool():
+    global _MEAN_POOL
+    if _MEAN_POOL is None:
+        _MEAN_POOL = ThreadPoolExecutor(max_workers=MEAN_THREADS, thread_name_prefix="mean_linear")
+    return _MEAN_POOL
+
+
+def _mean_band(arrs, y0, y1, lin, enc):
+    """画の行 y0〜y1 だけを、光の量（線形）で平均して sRGB に戻す（画素ごとの計算。帯に分けても全体で計算しても同じ値）"""
+    acc = None
+    for u in arrs:
+        a = lin[u[y0:y1]]
+        acc = a if acc is None else acc + a
+    acc *= np.float32(1.0 / len(arrs))
+    idx = np.rint(acc * np.float32(_ENC_N)).astype(np.int32)
+    return enc[idx]
+
+
 def _mean_linear(images):
-    """RGB の画像の並びを、光の量（線形）で平均する。全部同じ画像（同じ物）ならそれをそのまま返す"""
+    """RGB の画像の並びを、光の量（線形）で平均する。全部同じ画像（同じ物）ならそれをそのまま返す。
+    大きい画は横の帯に分けて並べて計算する（numpy の表引きは GIL を離すので速くなる。1 画素ごとの計算で、足す順も同じ＝帯に分けても出力は 1 ビットも変わらない）"""
     if all(im is images[0] for im in images):
         return images[0]
     lin, enc = _lin_tables()
-    acc = None
-    for im in images:
-        a = lin[np.asarray(im)]
-        acc = a if acc is None else acc + a
-    acc *= np.float32(1.0 / len(images))
-    idx = np.rint(acc * np.float32(_ENC_N)).astype(np.int32)
-    return Image.fromarray(enc[idx])
+    arrs = [np.asarray(im) for im in images]
+    h = arrs[0].shape[0]
+    if MEAN_THREADS <= 1 or h < MEAN_BAND_MIN_H:
+        return Image.fromarray(_mean_band(arrs, 0, h, lin, enc))
+    cuts = [h * i // MEAN_THREADS for i in range(MEAN_THREADS + 1)]
+    parts = list(_mean_pool().map(lambda ab: _mean_band(arrs, ab[0], ab[1], lin, enc), zip(cuts[:-1], cuts[1:])))
+    return Image.fromarray(np.concatenate(parts))
 
 
 def _blend_one(name, A, B, p, prm, ctx):
