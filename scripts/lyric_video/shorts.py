@@ -132,13 +132,22 @@ def plan_spans(plan, rt, style=None):
     return None
 
 
+def plan_no_start(plan):
+    """ショートの始まりにしない行（行ごとの真偽。alignment と同じ並び）。場面のつなぎ（trans）を置いた行は、ショートの頭にすると
+    つなぎの A（前の行の最後の画）が冒頭に出て、その短編と関係のない前の行の字が最初の1秒に残る。CLI・GUI の両方がここを通す"""
+    return [bool(c.get("trans")) for c in plan]
+
+
 def find_shorts(alignment, sections=None, beats=None, duration=None,
                 target=DEFAULT_TARGET, min_sec=SHORT_MIN, max_sec=SHORT_MAX,
-                limit=5, max_hold=2.8, mode="hook", spans=None, hidden=None):
+                limit=5, max_hold=2.8, mode="hook", spans=None, hidden=None, no_start=None):
     """切り抜き候補をスコア順に返す。
 
     spans: 行ごとの表示区間 [(開始, 終了)]（kinetic のプランの start／end）。渡すと、行の終わりを max_hold の見積もりでなく
            実際の表示の終わりにする（歌い終わりまで残す方式・direction のある曲）。渡さなければ今までと同じ
+
+    no_start: 行ごとの真偽（alignment と同じ並び）。True の行は候補の始まりに選ばない（終わりや間に挟まるのは構わない）。
+              場面のつなぎを置いた行（plan_no_start）。渡さなければ今までと同じ
 
     hidden: 行ごとの hidden（真偽の配列。alignment と同じ並び）。hidden の行は字幕に出さないので、候補の始まり・終わりに選ばない
             （間に挟まるのは構わない。T35 U13 中-2）。渡さなければ今までと同じ
@@ -152,7 +161,7 @@ def find_shorts(alignment, sections=None, beats=None, duration=None,
         # 切り口ごとに点の付け方が違うので、点数順に混ぜると片方だけになる
         # （サビ優先の点は構造的に高く出る）。交互に採って、両方が必ず入るようにする。
         lists = [find_shorts(alignment, sections, beats, duration, target, min_sec,
-                             max_sec, limit, max_hold, mode=m, spans=spans, hidden=hidden) for m in ("hook", "scene")]
+                             max_sec, limit, max_hold, mode=m, spans=spans, hidden=hidden, no_start=no_start) for m in ("hook", "scene")]
         out = []
         while len(out) < limit and any(lists):
             for lst in lists:
@@ -171,6 +180,7 @@ def find_shorts(alignment, sections=None, beats=None, duration=None,
         raise ValueError(f"mode は {MODES} のいずれか: {mode!r}")
     keep = [k for k, r in enumerate(alignment) if r.get("start") is not None]
     hid = [bool(hidden and k < len(hidden) and hidden[k]) for k in keep]
+    nos = [bool(no_start and k < len(no_start) and no_start[k]) for k in keep]
     if spans is not None and len(spans) == len(alignment) and len(keep) != len(alignment):
         spans = [spans[k] for k in keep]
     if sections is not None and len(sections) == len(alignment) and len(keep) != len(alignment):
@@ -208,8 +218,8 @@ def find_shorts(alignment, sections=None, beats=None, duration=None,
 
     cands = []
     for i in range(len(spans)):
-        if hid[i]:
-            continue                 # hidden の行は候補の始まりにしない
+        if hid[i] or nos[i]:
+            continue                 # hidden の行・つなぎを置いた行は候補の始まりにしない
         t0 = max(_snap(spans[i][0] - LEAD_IN, beats), 0.0)
         for j in range(i, len(spans)):
             if hid[j]:
