@@ -822,10 +822,10 @@ def validate_direction(direction, n_lines, vdefaults, theme=None):
                 if bad:
                     raise LookError(f"direction: 行{n} の row_roles の役 '{bad[0]}' がテーマの fonts にありません")
         if item.get("decor") is not None:
-            import kinetic_fx   # 遅延 import（kinetic_fx → look の向きを作らない）
+            import kinetic_parts   # 名前の表（登録表）。定数だけで kinetic_fx を読み込まない
 
-            if item["decor"] not in kinetic_fx.DECOR_NAMES:
-                raise LookError(f"direction: 行{n} の decor '{item['decor']}' は未対応です（{', '.join(kinetic_fx.DECOR_NAMES)}）")
+            if item["decor"] not in kinetic_parts.names("decor", direction=True):
+                raise LookError(f"direction: 行{n} の decor '{item['decor']}' は未対応です（{', '.join(kinetic_parts.names('decor', direction=True))}）")
         if item.get("col_lengths") is not None:
             cl_ = item["col_lengths"]
             if item.get("layout") != "vertical":

@@ -45,6 +45,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFo
 
 import kinetic_bg
 import kinetic_fx
+import kinetic_parts
 import kinetic_points
 import kinetic_vertical
 
@@ -4491,6 +4492,23 @@ class KineticRenderer:
         path.write_text(self.look_report_text(), encoding="utf-8")
         return path
 
+    def parts_used(self, direction=None):
+        """使った部品の記録（群 → 部品 → {lines, first_t, source}）。プランと direction だけから決まる（描かない・フレームに依存しない）。
+        direction を渡すと、行の項目に書いてある部品は source が direction になる。曲名・歌詞は入れない"""
+        items = None
+        if direction:
+            items = {i + 1: it for i, it in enumerate(_direction_items(direction, len(self.plan_all)))}
+        return kinetic_parts.collect_used(
+            self.plan, items=items, interludes=self.interludes,
+            points=[(pt["layer"].kind, pt["t0"]) for pt in self.points])
+
+    def write_parts_used(self, cache_dir, direction=None):
+        """parts_used.json を cache_dir（_work/<hash>/）に書く。Git の外。同じプラン・direction なら同じ内容（部分書き出しでも全編と同じ）。
+        look_report.md の隣。キャッシュではなく毎回作り直す記録なので、捨て方の流儀は増えない"""
+        path = Path(cache_dir) / "parts_used.json"
+        path.write_text(json.dumps(self.parts_used(direction), ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+        return path
+
     def motion_entries(self):
         """動きの静止画（別シート）の行。[(ラベル, 行番号, 種類, [時刻...])]
         slam＝着地 −2f・着地・+2f・+6f／karaoke＝点灯済み 0%・約50%・100%／カウンターの hide＝開始 −0.3・−0.15・開始（resume は開始の前後）／
@@ -4926,6 +4944,8 @@ def render_kinetic(image_path, audio_path, plan, beats, style, output_path, prog
                                scan_range=(t0, t1) if partial else None)
     if renderer.themed and (look or {}).get("direction") and (look or {}).get("cache_dir"):
         renderer.write_look_report(look["cache_dir"], part=partial)   # 部分書き出しは別ファイル（全編の報告を部分区間の値で上書きしない）
+    if (look or {}).get("cache_dir"):
+        renderer.write_parts_used(look["cache_dir"], look.get("direction_data"))   # プランだけで決まる記録なので、部分書き出しでも同じファイル
     if t0 > 0 or t1 < song_duration:
         audio = audio.subclipped(t0, t1)
     total = t1 - t0
@@ -4967,6 +4987,8 @@ def render_stills(image_path, plan, beats, style, out_dir, cuts_per_sheet=8, bac
     """各カットの 0/25/50/75/100% と入りの着地直後を静止画にし、
     一覧画像（コンタクトシート）にまとめる。書き出し前の目視確認用。"""
     renderer = KineticRenderer(image_path, plan, beats, style, backgrounds=backgrounds, look=look)
+    if (look or {}).get("cache_dir"):
+        renderer.write_parts_used(look["cache_dir"], look.get("direction_data"))
     plan = renderer.plan      # 字幕に出す行（hidden の行は一覧に載せない。位置 s + r で renderer.cuts・seen_at を引くため、描画器と同じ並びで回す）
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -5120,9 +5142,6 @@ def direction_line_options(direction, n_lines, vdefaults, voice_key="voice"):
     return tails, fixed, hiddens
 
 
-_DIRECTION_EXITS = ("swap", "fade", "fall", "drift", "fly", "split", "shatter")
-
-
 def _is_chorus_or_bridge(section):
     """Chorus・Bridge の区分か。Pre-Chorus は含まない（slam は Pre-Chorus には使える。動き §9-7 ②）"""
     t = (section or "").lower()
@@ -5250,11 +5269,11 @@ def apply_direction(plan, direction, vdefaults, alignment=None, words=None, use_
                   "echo": False, "camera": "still", "creep": 0.0, "shake": 0, "land_zoom": 0.0,
                   "beat_zoom": 0.0})
         entrance = it.get("entrance", "cut")
-        if entrance not in ENTRANCE_FRAMES:
-            raise RuntimeError(f"direction 行{c['index']}: 入り '{entrance}' は未対応です（{', '.join(ENTRANCE_FRAMES)}）")
+        if entrance not in kinetic_parts.names("enter", direction=True):
+            raise RuntimeError(f"direction 行{c['index']}: 入り '{entrance}' は未対応です（{', '.join(kinetic_parts.names('enter', direction=True))}）")
         c["entrance"] = c["motion"] = entrance
         if it.get("layout") is not None:
-            if it["layout"] not in LAYOUTS:
+            if it["layout"] not in kinetic_parts.names("layout", direction=True):
                 raise RuntimeError(f"direction 行{c['index']}: 構図 '{it['layout']}' は未対応です")
             c["layout"] = it["layout"]
             if it["layout"] == "vertical":
@@ -5263,7 +5282,7 @@ def apply_direction(plan, direction, vdefaults, alignment=None, words=None, use_
                 if it.get("max_col_chars") is not None:
                     c["max_col_chars"] = it["max_col_chars"]
         if it.get("hold") is not None:
-            if it["hold"] not in HOLD_MOTIONS + ("heartbeat", CARRY):
+            if it["hold"] not in kinetic_parts.names("hold", direction=True):
                 raise RuntimeError(f"direction 行{c['index']}: 保持 '{it['hold']}' は未対応です")
             c["hold"] = it["hold"]
             for hk in ("hold_amp", "hold_hz"):
@@ -5461,7 +5480,7 @@ def apply_direction(plan, direction, vdefaults, alignment=None, words=None, use_
                 # 後ろに字幕に出す行が無い。表示の終わりが曲の長さに届いた行（build_plan の印 until_song_end）は出したまま（swap）、
                 # 届かない行・hidden を使わない曲の最後の行は薄れて消える（fade。従来どおり）
                 name = "swap" if c.get("until_song_end") else "fade"
-        elif not (name in _DIRECTION_EXITS or _exit_fade_sec(name) is not None):
+        elif not (name in kinetic_parts.names("exit", direction=True) or _exit_fade_sec(name) is not None):
             raise RuntimeError(f"direction 行{c['index']}: 消え方 '{name}' は未対応です")
         if c.get("stack_group") is not None:
             name = "swap"          # 積んだ列は消え方の動きを持たない（残した列を最後の状態のまま描くため）
