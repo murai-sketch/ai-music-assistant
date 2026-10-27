@@ -26,9 +26,12 @@ measure_flicker.py
 """
 
 import argparse
+import collections
 import json
+import os
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
@@ -40,6 +43,7 @@ FAIL_N, WARN_N = 3, 2          # 1秒の間の回数
 WCAG_DARK_MAX = 0.80
 WCAG_FAIL_FLASHES = 4          # WCAG：1秒に 3 回までは可。4 回で不通過
 LUM = np.array([0.2126, 0.7152, 0.0722], dtype=np.float64)
+MEASURE_THREADS = max(1, min(4, os.cpu_count() or 1))   # 動画を測るとき、窓の平均の計算を並べるスレッドの数（結果は 1 のときと同じ）
 
 
 def _window(name, group, x, y, w, h):
@@ -229,6 +233,26 @@ class FlickerMeter:
     def result(self):
         return evaluate(np.asarray(self.rows), self.fps, self.strict_g12)
 
+    def add_frames(self, frames, workers=MEASURE_THREADS):
+        """frames（1080×1920 の RGB の並び）を順に add する。窓の平均の計算（線形化・縮小。重い）は別スレッドで並べ、行の順は frames の順のまま（add を 1 枚ずつ呼ぶのと同じ値）。
+        先読みは workers の 2 倍までに抑える（長い動画の全フレームを持たない）"""
+        if workers <= 1:
+            for fr in frames:
+                self.add(fr)
+            return
+        pending = collections.deque()
+        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="flicker") as ex:
+            for fr in frames:
+                pending.append(ex.submit(_row_of, fr))
+                if len(pending) >= workers * 2:
+                    self.rows.append(pending.popleft().result())
+            while pending:
+                self.rows.append(pending.popleft().result())
+
+
+def _row_of(frame):
+    return window_means(small_from_frame(frame))
+
 
 def decode_frames(path, t0=None, t1=None, fps=30):
     """mp4 を ffmpeg で復号して、1080×1920 のフレーム（RGB）を順に返す。縮小は FlickerMeter.add の中（線形にしてから平均）"""
@@ -254,16 +278,17 @@ def decode_frames(path, t0=None, t1=None, fps=30):
 
 def check_video_size(path):
     """動画の大きさが 1080×1920 か確かめる（違う大きさを 1080×1920 として読むと、画が崩れて誤った警告・合格が出る。
-    例：2 本を横に並べた 2160 幅の動画）。違えば RuntimeError。ffprobe で読めないときも RuntimeError（黙って測らない）"""
+    例：2 本を横に並べた 2160 幅の動画）。違えば RuntimeError。ffprobe で読めないときも RuntimeError（黙って測らない）。
+    読み方は JSON（width・height の数だけを取る）。ICC プロファイルなどの付帯情報（side data）が付く mp4 でも、出力の形に左右されない"""
     try:
         r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
-                            "-of", "csv=p=0:s=x", str(path)], capture_output=True, text=True)
+                            "-of", "json", str(path)], capture_output=True, text=True)
     except OSError as e:
         raise RuntimeError(f"ffprobe が使えません（動画の大きさを確かめられないので測りません）: {e}")
-    out = r.stdout.strip().splitlines()
     try:
-        w, h = (int(v) for v in out[0].split("x"))
-    except (IndexError, ValueError):
+        st = json.loads(r.stdout)["streams"][0]
+        w, h = int(st["width"]), int(st["height"])
+    except (KeyError, IndexError, ValueError, TypeError):
         raise RuntimeError(f"動画の大きさを読めません（ffprobe 終了コード {r.returncode}）: {path}")
     if (w, h) != (SMALL_W * SCALE, SMALL_H * SCALE):
         raise RuntimeError(f"動画の大きさが {w}×{h} です。1080×1920 の動画だけ測れます（並べた動画・縮小した動画は、元の1本ずつを測ってください）")
@@ -272,8 +297,7 @@ def check_video_size(path):
 def measure_video(path, t0=None, t1=None, fps=30, strict_g12=False):
     check_video_size(path)
     m = FlickerMeter(fps, strict_g12)
-    for frame in decode_frames(path, t0, t1, fps):
-        m.add(frame)
+    m.add_frames(decode_frames(path, t0, t1, fps))
     if not m.rows:
         raise RuntimeError("フレームを1枚も読めませんでした")
     return m.result()
