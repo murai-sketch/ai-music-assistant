@@ -1,0 +1,10 @@
+{
+ "principle": "path",
+ "name": "circle",
+ "label": "輪",
+ "note": "ひとつの輪に並べる",
+ "kind": "circle",
+ "dx": 1.05,
+ "follow": true,
+ "size_max": 130
+}

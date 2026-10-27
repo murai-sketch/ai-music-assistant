@@ -1,0 +1,35 @@
+{
+ "principle": "cell",
+ "name": "genkou",
+ "label": "原稿用紙",
+ "note": "横書きの原稿用紙。紙に罫",
+ "flow": "h",
+ "cols_max": 9,
+ "cols_min": 6,
+ "cell_max": 140,
+ "glyph": 0.74,
+ "ink": "text",
+ "grid": {
+  "px": 2,
+  "color": "accent",
+  "outer_px": 4
+ },
+ "paper": {
+  "fill": {
+   "mix": [
+    "bg",
+    "text",
+    0.1
+   ]
+  },
+  "pad": 26,
+  "panel": {
+   "shadow": {
+    "dx": 6,
+    "dy": 10,
+    "alpha": 100,
+    "blur": 5
+   }
+  }
+ }
+}

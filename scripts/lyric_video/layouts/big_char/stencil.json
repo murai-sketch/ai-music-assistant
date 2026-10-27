@@ -1,0 +1,11 @@
+{
+ "principle": "big_char",
+ "name": "stencil",
+ "label": "ステンシル",
+ "note": "字に橋を残して抜く",
+ "pick": "first",
+ "scale": 0.88,
+ "color": "text",
+ "cut": "stencil",
+ "cut_px": 14
+}

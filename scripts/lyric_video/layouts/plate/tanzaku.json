@@ -1,0 +1,48 @@
+{
+ "principle": "plate",
+ "name": "tanzaku",
+ "label": "短冊",
+ "note": "縦長の面に縦組み。二重の縁と、上に紐",
+ "inner": "v",
+ "pad_px": [
+  56,
+  100,
+  56,
+  80
+ ],
+ "inner_w": 250,
+ "inner_h": 1000,
+ "ink": "text",
+ "panel": {
+  "shape": "rect",
+  "fill": {
+   "mix": [
+    "bg",
+    "text",
+    0.14
+   ]
+  },
+  "border": {
+   "px": 4,
+   "color": "text",
+   "inset": 14,
+   "gap": 8,
+   "px2": 2
+  },
+  "cord": {
+   "px": 5,
+   "len": 70,
+   "color": "accent"
+  },
+  "hole": {
+   "r": 9,
+   "inset": 46
+  },
+  "shadow": {
+   "dx": 8,
+   "dy": 10,
+   "alpha": 110,
+   "blur": 5
+  }
+ }
+}

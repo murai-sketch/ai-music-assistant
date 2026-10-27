@@ -1,0 +1,19 @@
+{
+ "principle": "plate",
+ "name": "bar",
+ "label": "字幕帯",
+ "note": "画面の端から端までの帯。細め",
+ "inner": "h",
+ "pad_em": [
+  0.6,
+  0.2,
+  0.6,
+  0.2
+ ],
+ "full_w": true,
+ "ink": "bg",
+ "panel": {
+  "shape": "rect",
+  "fill": "accent"
+ }
+}

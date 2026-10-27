@@ -1,0 +1,43 @@
+{
+ "principle": "plate",
+ "name": "noren",
+ "label": "暖簾",
+ "note": "上に棒、下に切れ込みの入った布。横組み",
+ "inner": "h",
+ "pad_em": [
+  0.55,
+  0.85,
+  0.55,
+  0.75
+ ],
+ "ink": "text",
+ "panel": {
+  "shape": "rect",
+  "fill": {
+   "mix": [
+    "bg",
+    "accent",
+    0.38
+   ]
+  },
+  "bars": [
+   {
+    "edge": "top",
+    "px": 16,
+    "color": "text",
+    "overhang": 18
+   }
+  ],
+  "slits": {
+   "count": 2,
+   "len": 0.34,
+   "px": 8
+  },
+  "shadow": {
+   "dx": 6,
+   "dy": 12,
+   "alpha": 110,
+   "blur": 6
+  }
+ }
+}

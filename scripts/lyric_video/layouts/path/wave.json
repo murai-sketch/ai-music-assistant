@@ -1,0 +1,12 @@
+{
+ "principle": "path",
+ "name": "wave",
+ "label": "波",
+ "note": "正弦に沿い、字は道に傾く",
+ "kind": "wave",
+ "dx": 0.9,
+ "amp": 0.55,
+ "period": 7,
+ "follow": true,
+ "size_max": 150
+}

@@ -1,0 +1,32 @@
+{
+ "principle": "page",
+ "name": "contents",
+ "label": "一覧表",
+ "note": "段ごとに罫を引いた表",
+ "align": "left",
+ "head_scale": 1.0,
+ "lead_scale": 0.5,
+ "gap_em": 0.15,
+ "frame_w": 880,
+ "rules": [
+  {
+   "at": "top",
+   "px": 3,
+   "color": "text"
+  },
+  {
+   "at": "each_row",
+   "px": 2,
+   "color": "text"
+  },
+  {
+   "at": "between",
+   "px": 2,
+   "color": "text"
+  }
+ ],
+ "folio": {
+  "at": "top_right",
+  "scale": 0.18
+ }
+}

@@ -1,0 +1,62 @@
+{
+ "principle": "plate",
+ "name": "kakejiku",
+ "label": "掛け軸",
+ "note": "縦長。上下に軸、縁取りの布。縦組み",
+ "inner": "v",
+ "pad_px": [
+  70,
+  130,
+  70,
+  130
+ ],
+ "inner_w": 200,
+ "inner_h": 900,
+ "ink": "text",
+ "panel": {
+  "shape": "rect",
+  "fill": {
+   "mix": [
+    "bg",
+    "text",
+    0.1
+   ]
+  },
+  "border": {
+   "px": 30,
+   "color": {
+    "mix": [
+     "bg",
+     "accent",
+     0.5
+    ]
+   },
+   "inset": 0
+  },
+  "bars": [
+   {
+    "edge": "top",
+    "px": 24,
+    "color": "accent",
+    "overhang": 22
+   },
+   {
+    "edge": "bottom",
+    "px": 24,
+    "color": "accent",
+    "overhang": 22
+   }
+  ],
+  "cord": {
+   "px": 5,
+   "len": 80,
+   "color": "accent"
+  },
+  "shadow": {
+   "dx": 8,
+   "dy": 12,
+   "alpha": 110,
+   "blur": 6
+  }
+ }
+}

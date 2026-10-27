@@ -1,0 +1,29 @@
+{
+ "principle": "page",
+ "name": "magazine",
+ "label": "雑誌",
+ "note": "太い短い罫の見出し、細い罫、ノンブルは左下",
+ "align": "left",
+ "head_scale": 1.0,
+ "lead_scale": 0.4,
+ "gap_em": 0.4,
+ "frame_w": 860,
+ "rules": [
+  {
+   "at": "top",
+   "px": 12,
+   "color": "accent",
+   "inset": 0
+  },
+  {
+   "at": "bottom",
+   "px": 2,
+   "color": "text"
+  }
+ ],
+ "folio": {
+  "at": "bottom_left",
+  "scale": 0.18,
+  "color": "accent"
+ }
+}

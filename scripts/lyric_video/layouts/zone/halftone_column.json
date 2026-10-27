@@ -1,0 +1,32 @@
+{
+ "principle": "zone",
+ "name": "halftone_column",
+ "label": "網点の柱",
+ "note": "縦長の網点の柱の中に縦組み",
+ "zones": [
+  {
+   "rect": [
+    0.56,
+    0,
+    0.94,
+    1
+   ],
+   "fill": {
+    "mix": [
+     "bg",
+     "text",
+     0.1
+    ]
+   },
+   "pattern": "dots",
+   "pitch": 26,
+   "pattern_color": "text",
+   "pattern_alpha": 0.32
+  }
+ ],
+ "text": {
+  "zone": 0,
+  "inner": "v",
+  "pad": 50
+ }
+}

@@ -1,0 +1,25 @@
+{
+ "principle": "plate",
+ "name": "fuda",
+ "label": "札",
+ "note": "角丸の明るい面に太い字で一語から一行。影つき",
+ "inner": "h",
+ "pad_em": [
+  0.45,
+  0.3,
+  0.45,
+  0.3
+ ],
+ "ink": "bg",
+ "panel": {
+  "shape": "round",
+  "radius": 0.18,
+  "fill": "text",
+  "shadow": {
+   "dx": 10,
+   "dy": 14,
+   "alpha": 130,
+   "blur": 6
+  }
+ }
+}

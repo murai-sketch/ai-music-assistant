@@ -1,0 +1,46 @@
+{
+ "principle": "zone",
+ "name": "halves",
+ "label": "上下の二分",
+ "note": "画面を上下に割り、段ごとに別の地",
+ "zones": [
+  {
+   "rect": [
+    0,
+    0,
+    1,
+    0.5
+   ],
+   "fill": {
+    "mix": [
+     "bg",
+     "text",
+     0.12
+    ]
+   }
+  },
+  {
+   "rect": [
+    0,
+    0.5,
+    1,
+    1
+   ],
+   "fill": {
+    "mix": [
+     "bg",
+     "accent",
+     0.3
+    ]
+   }
+  }
+ ],
+ "text": {
+  "zones": [
+   0,
+   1
+  ],
+  "inner": "h",
+  "pad": 60
+ }
+}

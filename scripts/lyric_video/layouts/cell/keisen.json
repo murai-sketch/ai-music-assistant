@@ -1,0 +1,17 @@
+{
+ "principle": "cell",
+ "name": "keisen",
+ "label": "罫線組",
+ "note": "縦の罫が無く、行の下にだけ線",
+ "flow": "h",
+ "cols_max": 10,
+ "cols_min": 4,
+ "cell_max": 130,
+ "glyph": 0.9,
+ "ink": "text",
+ "grid": {
+  "px": 3,
+  "color": "accent",
+  "lines": "rows"
+ }
+}

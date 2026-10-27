@@ -1,0 +1,11 @@
+{
+ "principle": "path",
+ "name": "spiral",
+ "label": "渦",
+ "note": "中から外へ巻く",
+ "kind": "spiral",
+ "dx": 1.0,
+ "dy": 1.3,
+ "follow": true,
+ "size_max": 120
+}

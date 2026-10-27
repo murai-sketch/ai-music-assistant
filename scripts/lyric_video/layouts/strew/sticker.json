@@ -1,0 +1,29 @@
+{
+ "principle": "strew",
+ "name": "sticker",
+ "label": "札つきの散らし",
+ "note": "1字ずつ小さな札に載せて散らす",
+ "rows": 0,
+ "size_max": 150,
+ "jitter": 0.12,
+ "angle": 8,
+ "scale": [
+  0.9,
+  1.15
+ ],
+ "tag_pad": 0.28,
+ "tag": {
+  "shape": "round",
+  "radius": 0.2,
+  "shadow": {
+   "dx": 6,
+   "dy": 9,
+   "alpha": 120,
+   "blur": 4
+  }
+ },
+ "tag_fills": [
+  "text",
+  "accent"
+ ]
+}

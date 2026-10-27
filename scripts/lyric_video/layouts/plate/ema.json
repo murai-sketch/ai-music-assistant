@@ -1,0 +1,44 @@
+{
+ "principle": "plate",
+ "name": "ema",
+ "label": "絵馬",
+ "note": "上が尖った板。穴と紐。横組み",
+ "inner": "h",
+ "pad_em": [
+  0.55,
+  1.0,
+  0.55,
+  0.45
+ ],
+ "ink": "bg",
+ "panel": {
+  "shape": "ema",
+  "fill": {
+   "mix": [
+    "bg",
+    "text",
+    0.92
+   ]
+  },
+  "border": {
+   "px": 6,
+   "color": "accent",
+   "inset": 12
+  },
+  "hole": {
+   "r": 11,
+   "inset": 54
+  },
+  "cord": {
+   "px": 5,
+   "len": 56,
+   "color": "accent"
+  },
+  "shadow": {
+   "dx": 8,
+   "dy": 12,
+   "alpha": 120,
+   "blur": 5
+  }
+ }
+}

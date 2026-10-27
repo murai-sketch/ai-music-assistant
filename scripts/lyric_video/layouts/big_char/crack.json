@@ -1,0 +1,11 @@
+{
+ "principle": "big_char",
+ "name": "crack",
+ "label": "割れ目",
+ "note": "止まったまま字が割れて、割れ目から地が見える",
+ "pick": "kanji",
+ "scale": 0.88,
+ "color": "text",
+ "cut": "crack",
+ "cut_px": 16
+}

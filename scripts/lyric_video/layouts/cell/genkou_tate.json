@@ -1,0 +1,28 @@
+{
+ "principle": "cell",
+ "name": "genkou_tate",
+ "label": "原稿用紙（縦）",
+ "note": "縦書きの原稿用紙。右の列から下へ。外枠は二重",
+ "flow": "v",
+ "len_max": 9,
+ "len_min": 5,
+ "cell_max": 140,
+ "glyph": 0.74,
+ "ink": "text",
+ "grid": {
+  "px": 2,
+  "color": "accent",
+  "outer_px": 4,
+  "outer_gap": 8
+ },
+ "paper": {
+  "fill": {
+   "mix": [
+    "bg",
+    "text",
+    0.1
+   ]
+  },
+  "pad": 30
+ }
+}

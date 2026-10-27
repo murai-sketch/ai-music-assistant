@@ -1,0 +1,11 @@
+{
+ "principle": "big_char",
+ "name": "contour",
+ "label": "輪郭",
+ "note": "字の縁だけ。内側へ輪郭が重なる",
+ "pick": "kanji",
+ "scale": 0.88,
+ "color": "accent",
+ "cut": "contour",
+ "cut_px": 7
+}

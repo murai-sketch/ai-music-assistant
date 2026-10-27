@@ -1,0 +1,25 @@
+{
+ "principle": "plate",
+ "name": "hanko",
+ "label": "判子",
+ "note": "面を塗らず、太い枠だけ。かすれと傾き。字は差し色",
+ "inner": "h",
+ "pad_em": [
+  0.35,
+  0.3,
+  0.35,
+  0.3
+ ],
+ "ink": "accent",
+ "angle": -4,
+ "panel": {
+  "shape": "rect",
+  "fill": null,
+  "border": {
+   "px": 14,
+   "color": "accent",
+   "inset": 0
+  },
+  "speckle": 0.1
+ }
+}

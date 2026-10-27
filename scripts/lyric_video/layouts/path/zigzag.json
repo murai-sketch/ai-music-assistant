@@ -1,0 +1,10 @@
+{
+ "principle": "path",
+ "name": "zigzag",
+ "label": "折れ線",
+ "note": "上下に交互",
+ "kind": "zigzag",
+ "dx": 0.95,
+ "amp": 1.1,
+ "size_max": 150
+}

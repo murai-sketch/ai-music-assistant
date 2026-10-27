@@ -1,0 +1,10 @@
+{
+ "principle": "path",
+ "name": "stair",
+ "label": "階段",
+ "note": "右下がりに1字ずつ",
+ "kind": "stair",
+ "dx": 0.82,
+ "dy": 0.62,
+ "size_max": 150
+}

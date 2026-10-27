@@ -1,0 +1,62 @@
+{
+ "principle": "zone",
+ "name": "columns",
+ "label": "三本の柱",
+ "note": "左右に太い帯、真ん中に字",
+ "zones": [
+  {
+   "rect": [
+    0,
+    0,
+    0.1,
+    1
+   ],
+   "fill": {
+    "mix": [
+     "bg",
+     "accent",
+     0.5
+    ]
+   }
+  },
+  {
+   "rect": [
+    0.9,
+    0,
+    1,
+    1
+   ],
+   "fill": {
+    "mix": [
+     "bg",
+     "accent",
+     0.5
+    ]
+   }
+  },
+  {
+   "rect": [
+    0.1,
+    0,
+    0.9,
+    1
+   ],
+   "fill": {
+    "mix": [
+     "bg",
+     "text",
+     0.07
+    ]
+   },
+   "edge": {
+    "px": 3,
+    "color": "text"
+   }
+  }
+ ],
+ "text": {
+  "zone": 2,
+  "inner": "h",
+  "pad": 40
+ }
+}

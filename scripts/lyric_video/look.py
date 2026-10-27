@@ -33,7 +33,7 @@ look.py
     "voices": {"<声>": {"tail": 0.3}},   # 任意。テーマの voices を上書き
     "lines": {"1": {...}, "5-8": {...}}  # 行番号（1始まり）または範囲。同じ行に複数当たれば後勝ち
   }
-  行の項目: voice / tail（秒）/ end（絶対時刻で固定）/ exit（swap・fade・fade:<秒>・fall 等）/ entrance / layout / hold / decor /
+  行の項目: voice / tail（秒）/ end（絶対時刻で固定）/ exit（swap・fade・fade:<秒>・fall 等）/ entrance / layout（center・left・right・vertical・diagonal・arc、または構図の原理 plate・cell・zone・big_char・strew・path・page。原理を書いた行は同じ名前の項目に意匠名：{"layout": "plate", "plate": "tanzaku"}。意匠は layouts/<原理>/<意匠>.json）/ hold / decor /
             role（書体の役）/ palette（配色の名前）/ accent（none・key_word・fill・outline・glow・rows）/ accent_rows（rows のとき差し色にする段）/ row_roles（縦組みの行だけ。段ごとの書体の役）/ row_lengths（横組みの行だけ。段の字数＝全角スペースを除いた字数。全角スペースは段の中なら 0.5字の空き・切れ目なら無し。半角スペースなど・欧文の行には書けない）/ clear_cap（読み字の周りの点の被覆の上限 0.05〜0.25。既定 0.25）/ align_to_prev（true だけ。この行の先頭字の中心 x を前の行の先頭字の x にそろえる。両方が横組み・1段・center・傾いていない・同じ大きさのときだけ。そろうのは静止位置だけ：入りの動き・slam の寄りの瞬間・前の行が動く場合は対象外）/ max_px / tracking（役の値の行ごとの上書き）
   key_word: {"from_line": N, "rule": "first_bracket"}   N 行目の最初の「」の中の語を実行時に取り出す（歌詞は書かない）
   bg_transitions: [{"from": 配色, "to": 配色, "start"|"after_line", "seconds"|"until_line"}]   背景色を時間で線形に補間する
@@ -278,7 +278,7 @@ LINE_ITEM_KEYS = {"voice", "tail", "end", "exit", "entrance", "layout", "hold", 
                   "role", "palette", "accent", "max_px", "tracking",
                   "impact", "land", "karaoke_land", "counter", "solo", "break_after", "min_px", "max_col_chars", "ink", "text_y",
                   "carry", "accent_rows", "row_roles", "row_lengths", "clear_cap", "karaoke_cap", "hidden", "bouten", "karaoke_at",
-                  "col_lengths", "hold_amp", "hold_hz", "trans", "trans_sec", "trans_seed"} | set(_parts.names("item"))   # trans・trans_sec・trans_seed：その行の頭の境目に掛ける場面のつなぎの名前（登録表の trans 群）と長さ（秒。省略可）と、向き・本数などの引き直し（整数。省略は 0）／soak：歌っている行の染み込み／hold_amp・hold_hz：hold: breathe の振幅と周期。col_lengths：縦組みの列の字数を直接指定（単一の句が12字を超える行は、組み立て前の段が自動の折りで決まるため break_after では指定できない）
+                  "col_lengths", "hold_amp", "hold_hz", "trans", "trans_sec", "trans_seed"} | set(_parts.names("item")) | set(_parts.PRINCIPLES)   # 構図の原理の意匠名（<原理>: <意匠>。layout: <原理> の行だけ）／trans・trans_sec・trans_seed：その行の頭の境目に掛ける場面のつなぎの名前（登録表の trans 群）と長さ（秒。省略可）と、向き・本数などの引き直し（整数。省略は 0）／soak：歌っている行の染み込み／hold_amp・hold_hz：hold: breathe の振幅と周期。col_lengths：縦組みの列の字数を直接指定（単一の句が12字を超える行は、組み立て前の段が自動の折りで決まるため break_after では指定できない）
 ACCENT_MODES = ("none", "key_word", "fill", "outline", "glow", "rows")   # rows：accent_rows の段だけ差し色（T35 L1）
 ITEM_ALIASES = {"tail_sec": "tail"}
 VOICE_ITEM_KEYS = {"role", "tail", "palette"}
@@ -810,6 +810,33 @@ def _check_trans_item(n, item, by_line, hidden, theme):
                         f"つなぎは前の行の退場と今の行の入りを置き換えるので、監督が書いた退場を黙って消さず止めました（どちらかを外してください）")
 
 
+def _check_layout_design(n, item, theme):
+    """構図の原理（layout: plate など）の行の検査。意匠の名前・意匠の JSON・一緒に使えない項目（面が字と別に動いてずれるもの）"""
+    lay = item["layout"]
+    names = _parts.design_names(lay)
+    dn = item.get(lay)
+    if dn is None:
+        raise LookError(f"direction: 行{n} は layout: {lay} ですが、意匠の名前（{lay}: <名前>）がありません（使える名前：{', '.join(names) or 'なし'}）")
+    if dn not in names:
+        raise LookError(f"direction: 行{n} の {lay} '{dn}' は未対応です（使える名前：{', '.join(names) or 'なし'}）")
+    import kinetic_layout   # 遅延 import（PIL・numpy を使う）
+
+    try:
+        kinetic_layout.load_design(lay, dn)
+    except kinetic_layout.DesignError as e:
+        raise LookError(f"direction: 行{n}: {e}")
+    ent = item.get("entrance", "cut")
+    if ent in ("stamp", "scatter"):
+        raise LookError(f"direction: 行{n} の layout: {lay} は入り {ent} と一緒に使えません（{ent} は判子の枠・字の乱れを行を組むときに決める。面と重なる）")
+    if item.get("hold") == "carry":
+        raise LookError(f"direction: 行{n} の layout: {lay} は hold: carry と一緒に使えません（字だけが動いて、面が付いて行かない）")
+    if item.get("align_to_prev"):
+        raise LookError(f"direction: 行{n} の align_to_prev は layout: center の行だけに書けます（書いたのは {lay}）")
+    if kinetic_layout.uses_vertical(lay, dn) and ent not in VERTICAL_ENTRANCES:
+        raise LookError(f"direction: 行{n} の {lay} '{dn}' は縦組みの字形を使いますが、入り '{ent}' は縦組みでは使えません"
+                        f"（使える入り: {', '.join(VERTICAL_ENTRANCES)}）")
+
+
 def validate_direction(direction, n_lines, vdefaults, theme=None):
     """direction の中身の検査（書き間違いを黙って既定値に戻さない）。未知の項目・存在しない声は LookError で止める。
     vdefaults は voice_defaults の結果（テーマ・direction の voices の和）"""
@@ -863,6 +890,12 @@ def validate_direction(direction, n_lines, vdefaults, theme=None):
             raise LookError(f"direction: 行{n} の trans_seed は trans を書いた行だけに書けます")
         if item.get("trans") is not None:
             _check_trans_item(n, item, by_line, hidden, theme)
+        lay_ = item.get("layout")
+        for pr_ in _parts.PRINCIPLES:
+            if item.get(pr_) is not None and lay_ != pr_:
+                raise LookError(f"direction: 行{n} の {pr_}（意匠の名前）は layout: {pr_} の行だけに書けます（書いたのは layout: {lay_}）")
+        if lay_ in _parts.PRINCIPLES:
+            _check_layout_design(n, item, theme)
         if item.get("decor") is not None:
             import kinetic_parts   # 名前の表（登録表）。定数だけで kinetic_fx を読み込まない
 

@@ -1,0 +1,44 @@
+{
+ "principle": "plate",
+ "name": "nifuda",
+ "label": "荷札",
+ "note": "上の角が落ちて、穴と紐のある札",
+ "inner": "h",
+ "pad_em": [
+  0.5,
+  0.65,
+  0.5,
+  0.35
+ ],
+ "ink": "bg",
+ "panel": {
+  "shape": "tag",
+  "fill": {
+   "mix": [
+    "bg",
+    "text",
+    0.9
+   ]
+  },
+  "border": {
+   "px": 4,
+   "color": "text",
+   "inset": 10
+  },
+  "hole": {
+   "r": 10,
+   "inset": 38
+  },
+  "cord": {
+   "px": 4,
+   "len": 60,
+   "color": "accent"
+  },
+  "shadow": {
+   "dx": 7,
+   "dy": 10,
+   "alpha": 110,
+   "blur": 5
+  }
+ }
+}

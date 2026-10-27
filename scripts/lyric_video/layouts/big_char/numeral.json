@@ -1,0 +1,9 @@
+{
+ "principle": "big_char",
+ "name": "numeral",
+ "label": "巨大な数字",
+ "note": "数字を画面幅いっぱいに。無ければ先頭の字",
+ "pick": "digit",
+ "scale": 0.9,
+ "color": "accent"
+}

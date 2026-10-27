@@ -1,0 +1,9 @@
+{
+ "principle": "big_char",
+ "name": "focus",
+ "label": "巨大な漢字",
+ "note": "最初の漢字を大きく、残りは下に添える",
+ "pick": "kanji",
+ "scale": 0.88,
+ "color": "accent"
+}

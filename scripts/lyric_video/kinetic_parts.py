@@ -13,6 +13,7 @@ direction の名前の検査（入り・構図・保持・退場・装飾・行�
   ＋ points 点の層（この組み立ての独自の層。群として整っていたので別に置く）
   ＋ under 文字の下敷き / wipe 背景の色面の切り替え方（背景専用。trans とは別）
   ＋ item 行の仕掛け / page 送りの仕掛け / layer 曲全体の層（direction でだけ名指しする、名前を持つ仕掛け）
+  ＋ design 構図の意匠（layouts/<原理>/<意匠>.json。名前は「原理/意匠」。構図の原理は layout 群、意匠はこの群。意匠は JSON を足すだけで増える）
 
 各部品の項目：
   tags       向く気分。自動の割り当てを登録表に切り替えるとき enabled_techniques の条件から写す。今は空（推測で埋めない）
@@ -49,9 +50,19 @@ direction の名前の検査（入り・構図・保持・退場・装飾・行�
 """
 
 import sys
+from pathlib import Path
 
 GROUPS = ("layout", "enter", "hold", "exit", "decor", "treat", "bg", "cam", "fx", "trans", "points",
-          "under", "wipe", "item", "page", "layer")
+          "under", "wipe", "item", "page", "layer", "design")
+# 構図の原理（kinetic_layout.PRINCIPLES と同じ。点検が見る）。意匠の置き場は layouts/<原理>/<意匠>.json
+PRINCIPLES = ("plate", "cell", "zone", "big_char", "strew", "path", "page")
+LAYOUT_DIR = Path(__file__).resolve().parent / "layouts"
+
+
+def design_names(principle):
+    """原理ごとの意匠の名前（ファイル名の順。ファイルを開かない）"""
+    d = LAYOUT_DIR / principle
+    return tuple(sorted(p.stem for p in d.glob("*.json"))) if d.is_dir() else ()
 STATUSES = ("候補", "採用", "見送り")
 
 _OWN = "この組み立て"
@@ -102,6 +113,14 @@ PARTS = {
     "layout": {
         "center": _p(), "left": _p(), "right": _p(), "vertical": _p(), "diagonal": _p(), "arc": _p(),
         "grid": _p(direction=False, note="自動の割り当てが4字の行にだけ入れる"),
+        # 構図の原理7つ（kinetic_layout）。direction で名指ししたときだけ出る。自動の循環（kinetic.LAYOUTS）には足さない。意匠は design 群
+        "plate": _p(note="字を載せる面を敷き、その上に字を組む（札・短冊・暖簾・掛け軸・判子ほか）。面の中は横組みか縦組み"),
+        "cell": _p(note="細い罫で格子を引き、1マスに1字を収める（原稿用紙ほか）"),
+        "zone": _p(note="画面を区画に割り、区画ごとに別の地と模様を持たせる。区画の中に字を組む"),
+        "big_char": _p(note="1字（または数字）を画面幅いっぱいに置き、残りの字は添える。字形を割る・抜く・輪郭にもできる"),
+        "strew": _p(note="1字ずつ独立に散らす。1字ごとに小さな札を付けられる"),
+        "path": _p(note="字を道（階段・折れ線・波・渦・輪・吊り）に沿わせる"),
+        "page": _p(note="役（見出し・リード・柱・ノンブル）ごとに置き場を決めた版面に流す"),
     },
     # 入り。長さ（フレーム）は kinetic.ENTRANCE_FRAMES。縦組みで使える入りは kinetic_vertical.ENTRANCES。
     # erase は退場の動きなので exit 群にある（direction の entrance 欄には別名として書ける＝entrance_names）
@@ -179,6 +198,8 @@ PARTS = {
         "torn": _p(direction=False, note="ちぎった縁"),
         "circle": _p(direction=False, note="中心から円"),
     },
+    # 構図の意匠（layouts/<原理>/<意匠>.json）。名前は「原理/意匠」。JSON を足すと増える（下で一覧を作る）。direction では行の項目 <原理>: <意匠> で名指しする
+    "design": {f"{pr}/{dn}": _p(note="意匠の JSON（layouts/）") for pr in PRINCIPLES for dn in design_names(pr)},
     # 行の仕掛け：direction の行の項目で名指しする、名前を持つ仕掛け（look.LINE_ITEM_KEYS の名前はここから引く）。値の指定は表に入れない
     "item": {
         "reveal": _p(note="入りの切り抜き。字の枠の下端から持ち上がる／上端から下りる"),
@@ -382,6 +403,8 @@ def collect_used(cuts, items=None, interludes=(), points=(), *, has_direction=Fa
                 seen.append(n)
                 add("enter", n, t, nm("entrance"))
         add("layout", c.get("layout"), t, nm("layout"))
+        if c.get("layout_design"):
+            add("design", f"{c['layout']}/{c['layout_design']}", t, nm("layout"))
         add("hold", c.get("hold"), t_hold, nm("hold"))
         ex = c.get("exit")
         if c["index"] in no_exit:
@@ -548,7 +571,19 @@ def verify():
     # 表 → 実体
     same("enter（kinetic.ENTRANCE_FRAMES）", entrance_names(), kinetic.ENTRANCE_FRAMES)
     same("enter の縦組み（kinetic_vertical.ENTRANCES は入りの名前の部分集合）", [], [n for n in kinetic_vertical.ENTRANCES if n not in entrance_names()])
-    same("layout（direction で書ける ＝ kinetic.LAYOUTS）", names("layout", direction=True), kinetic.LAYOUTS)
+    same("layout（direction で書ける ＝ kinetic.LAYOUTS_DIRECTION）", names("layout", direction=True), kinetic.LAYOUTS_DIRECTION)
+    same("layout（自動の循環 kinetic.LAYOUTS に構図の原理を足していない）", [n for n in kinetic.LAYOUTS if n in PRINCIPLES], [])
+    import kinetic_layout
+
+    same("構図の原理（kinetic_parts.PRINCIPLES ＝ kinetic_layout.PRINCIPLES）", PRINCIPLES, kinetic_layout.PRINCIPLES)
+    same("layout 群の原理（登録表 ＝ PRINCIPLES）", [n for n in names("layout") if n in PRINCIPLES], PRINCIPLES)
+    for pr in PRINCIPLES:
+        same(f"design（{pr}：表 ＝ layouts/{pr}/ のファイル ＝ kinetic_layout の一覧）", [n.split("/", 1)[1] for n in names("design") if n.startswith(pr + "/")],
+             kinetic_layout.design_names(pr))
+    bad.extend(kinetic_layout.catalog_problems())
+    for pr in PRINCIPLES:
+        if pr not in look.LINE_ITEM_KEYS:
+            bad.append(f"direction の行の項目 {pr}（意匠名）が look.LINE_ITEM_KEYS にありません")
     same("hold（kinetic.HOLD_MOTIONS ＋ heartbeat ＋ carry）", names("hold"), tuple(kinetic.HOLD_MOTIONS) + ("heartbeat", kinetic.CARRY))
     for n in names("decor"):
         if not hasattr(kinetic_fx.Decor, "_" + n):

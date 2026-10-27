@@ -1,0 +1,14 @@
+{
+ "principle": "path",
+ "name": "hang",
+ "label": "吊り",
+ "note": "上の線から高さの違う位置にぶら下がる",
+ "kind": "hang",
+ "dx": 1.0,
+ "amp": 0.8,
+ "size_max": 140,
+ "rail": {
+  "px": 3,
+  "color": "text"
+ }
+}

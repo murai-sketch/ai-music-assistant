@@ -1,0 +1,22 @@
+{
+ "principle": "cell",
+ "name": "mass",
+ "label": "方形組",
+ "note": "紙のない格子。太い罫で1字ずつ",
+ "flow": "h",
+ "cols_max": 7,
+ "cols_min": 3,
+ "cell_max": 150,
+ "glyph": 0.78,
+ "ink": "text",
+ "grid": {
+  "px": 4,
+  "color": {
+   "mix": [
+    "bg",
+    "text",
+    0.55
+   ]
+  }
+ }
+}

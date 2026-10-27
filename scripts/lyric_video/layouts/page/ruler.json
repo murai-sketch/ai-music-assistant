@@ -1,0 +1,18 @@
+{
+ "principle": "page",
+ "name": "ruler",
+ "label": "縦目盛り",
+ "note": "左に目盛り。字は目盛りの横",
+ "align": "left",
+ "head_scale": 0.95,
+ "lead_scale": 0.45,
+ "gap_em": 0.3,
+ "frame_w": 880,
+ "ruler": {
+  "pitch": 26,
+  "major": 5,
+  "color": "text",
+  "px": 2,
+  "w": 70
+ }
+}

@@ -1,0 +1,36 @@
+{
+ "principle": "zone",
+ "name": "shoji",
+ "label": "障子",
+ "note": "桟の入った明るい面の中に字",
+ "zones": [
+  {
+   "rect": [
+    0.06,
+    0.14,
+    0.94,
+    0.86
+   ],
+   "fill": {
+    "mix": [
+     "bg",
+     "text",
+     0.1
+    ]
+   },
+   "pattern": "lattice",
+   "pitch": 110,
+   "pattern_color": "text",
+   "pattern_alpha": 0.26,
+   "edge": {
+    "px": 10,
+    "color": "text"
+   }
+  }
+ ],
+ "text": {
+  "zone": 0,
+  "inner": "h",
+  "pad": 100
+ }
+}
