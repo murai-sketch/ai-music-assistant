@@ -511,15 +511,17 @@ def pick(resolved, principle):
     return None
 
 
-def check_line(n, item, theme, src="direction"):
+def check_line(n, item, theme, src="direction", plain=False):
     """行 n の項目 treat と、同じ行の他の項目の組み合わせの検査（止める）。item は正規化済みの行の項目。
     direction の検査（look.validate_direction）とプランの行（check_cut。_Cut が組むとき）の**両方がこの1つを呼ぶ**
-    （kinetic_plan.json を手で直す道でも、同じ検査を通す）。src は文の頭に付ける出どころ（direction／プラン）"""
+    （kinetic_plan.json を手で直す道でも、同じ検査を通す）。src は文の頭に付ける出どころ（direction／プラン）。
+    plain＝True は、自動の割り当て（kinetic_auto。プランの treat_auto）が置いた加工を、テーマの無い従来の経路（palette_bg・縁の色から色を決める make_pal の代用）で組むとき。
+    theme が無いことだけを許す（ほかの検査は同じ）。direction の道は plain を渡さない＝テーマが無ければ今までどおり止める"""
     from look import LookError
 
     ents = item["treat"]
     res = resolve(ents)
-    if theme is None:
+    if theme is None and not plain:
         raise LookError(f"{src}: 行{n} の treat はテーマを使う曲でだけ使えます（配色の bg・text・sub から色を決め、字の大きさと下限 60px の検査を同じ経路で行う）")
     layout = item.get("layout")
     ent = item.get("entrance", "cut")
@@ -572,7 +574,7 @@ def check_cut(cut, theme):
     ents = normalize_entries(cut["treat"], f"行{cut['index']}", src="プラン")
     if ents != cut["treat"]:
         raise LookError(f"プラン: 行{cut['index']} の treat は [{{\"name\": \"原理/意匠\"}}, …] の形（direction の検査を通した形）で書いてください（書いてあるのは {cut['treat']!r}）")
-    return check_line(cut["index"], item_from_cut(cut, ents), theme, src="プラン")
+    return check_line(cut["index"], item_from_cut(cut, ents), theme, src="プラン", plain=bool(cut.get("treat_auto")))
 
 
 # ---------------------------------------------------------------------------

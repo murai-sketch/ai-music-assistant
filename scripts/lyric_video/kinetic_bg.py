@@ -83,13 +83,37 @@ def assign_backgrounds(plan, profile):
         c["wipe"] = wipe_kinds[c["index"] % len(wipe_kinds)]
         c["under"] = None
         strong = c["level"] == 3
-        if (c["bgfx"] or "").startswith("pattern") and strong and c.get("decor") is None:
-            c["under"] = "card"
+        if (c["bgfx"] or "").startswith("pattern") and strong and c.get("decor") is None and not c.get("layout_design"):
+            c["under"] = "card"       # 構図の意匠の行は自分の面を持つ（card を重ねない）
         elif (c["level"] == 2 and len(c["rows"]) == 1 and not c.get("decor")
               and c["layout"] in ("center", "left", "right") and c["index"] % 4 == 0
               and c.get("entrance") not in ("scatter", "pop")):
             c["under"] = "brush"
     return plan
+
+
+def drop_idle_cameras(plan):
+    """背景が絵でないショットで、カメラが画に何も効かないものを still にする（W0 レビュー B8：「単色の地ではカメラは画素を変えない」）。
+    **効かないと言えるのは次の全部を満たすショットだけ**：全カットの背景が絵でない／全カットに装飾（decor）が無い（装飾はカメラで動く）／
+    全カットに背景の模様（bgfx）が無い（模様はカメラで動く）／ショットの前のカットが絵でない（背景の切り替え＝ワイプの間、前の絵がこのカメラで動く）。
+    実測（W4）：従来の経路の単色のショットは、装飾・模様・絵からのワイプのどれかを必ず持ち、全部を満たすショットは今の曲に1つも無い（画素は変わる）。
+    したがって「単色の地は全部 still」にはしていない（装飾・模様の動きと、ワイプの間の前の絵の動きが変わる＝計画にない見た目の変更になる）。
+    カメラを置く shot の番号は変えない（絵のショットのカメラの循環 shot % 7 は変わらない）。戻り値は still にした行の数"""
+    shots = {}
+    for k, c in enumerate(plan):
+        shots.setdefault(c.get("shot"), []).append(k)
+    n = 0
+    for ks in shots.values():
+        cs = [plan[k] for k in ks]
+        if any(c["bg"] == "image" or c.get("decor") or c.get("bgfx") for c in cs):
+            continue
+        if ks[0] > 0 and plan[ks[0] - 1]["bg"] == "image":
+            continue
+        for c in cs:
+            if c.get("camera") != "still":
+                c["camera"] = "still"
+                n += 1
+    return n
 
 
 # ---------------------------------------------------------------------------

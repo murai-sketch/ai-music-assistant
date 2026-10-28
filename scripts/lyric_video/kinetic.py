@@ -44,6 +44,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 
+import kinetic_auto
 import kinetic_bg
 import kinetic_fx
 import kinetic_layout
@@ -195,6 +196,7 @@ TRANS_FLICKER_CHECK = True   # 書き出しの前に、つなぎ1回ごとの明
 TRANS_FLICKER_THREADS = max(1, min(4, os.cpu_count() or 1))   # 事前検査で、窓の平均の計算（縮小・線形化）を並べて行うスレッドの数。結果は変わらない（純粋な計算を、順序を保ったまま並べるだけ）
 BG_SWITCH_DELTA = 0.30   # 背景の全面切替と数える、隣り合う行の背景色の明るさ Y（0〜1）の差の下限（大きな変化＝|ΔY| ≥ 0.30）
 POST_FLICKER_CHECK = True    # 書き出しのあと、書き出した動画に点滅の検査（measure_flicker.py --strict-g12 と同じ評価）を掛けて結果を出す（render_kinetic の最後）。書き出しは止めない。測る道具の中だけが False にできる
+AUTO_TRANS_RESEEDS = 4       # 自動のつなぎ（trans_auto）の点滅の事前検査で不合格になったとき、向き・本数を引き直す回数（種 1〜この数）。直らなければそのつなぎは掛けない
 TRANS_FLICKER_PRE_SEC = 0.4  # 検査で、つなぎの前後に足す静止の秒数（A を前に、B を後ろに。点滅の検査器の測定台と同じ）
 MIN_BG_SWITCH_GAP = 0.5
 GAP_FOR_REST = 1.2  # これ以上の無歌詞区間は「間」として背景を画像に戻す
@@ -603,7 +605,7 @@ def _fit_exit_to_tail(cut):
 
 
 def build_plan(alignment, sections, beats, style, meta=None, backgrounds=None, sung_ends=None,
-               tails=None, fixed_ends=None, duration=None, hiddens=None):
+               tails=None, fixed_ends=None, duration=None, hiddens=None, auto_parts=False):
     """alignment（[{line,start,end}]）と、行ごとの構成タグ名から、
     カットごとの設計を作る。meta（曲ノートの title/genre/tags/bpm）があれば、
     曲の性格に合わせて参考作品由来の技法（kinetic_fx）を割り当てる。
@@ -614,6 +616,8 @@ def build_plan(alignment, sections, beats, style, meta=None, backgrounds=None, s
     hiddens は行ごとの hidden（U13。真偽の配列、None なら全行が字幕に出る）。hidden の行は字幕に出さない：カットは残し（行番号・開始の時刻は
     そのまま）、end は開始と同じ。前の行の「次の開始」は次に字幕に出す行の開始（無ければ曲の長さ。渡されなければ alignment の最後の行の end）。
     hidden の行は prev_gap・ショット・背景の切り替えの数えに入れない。
+    auto_parts（W4）：True のとき、構図の意匠・字の加工の意匠・場面のつなぎも自動で置く（kinetic_auto）。テーマなし・direction なしの曲だけ（prepare_plan が決める）。
+    False（既定）は置かない＝今までの build_plan と同じ（direction を後から当てる道・測る道具・デモは、この既定のまま）。
     後ろがすべて hidden の行で、end が「プランの曲の長さ」（duration があればその長さ、無ければ alignment の最後の行の end）に届いたものには
     印 until_song_end を付ける。値は届いた時刻（次の開始、数値）。描画器（KineticRenderer）が、曲の長さが渡されたときだけ end をそこまで延ばす。"""
     max_hold = style.get("max_hold_sec", 2.8)
@@ -786,8 +790,9 @@ def build_plan(alignment, sections, beats, style, meta=None, backgrounds=None, s
             plan[-1]["sung_w"] = None if sung_w is None else round(sung_w, 3)
             plan[-1]["sung_d"] = None if sung_d is None else round(sung_d, 3)
 
-    kinetic_fx.assign_techniques(plan, profile)
+    kinetic_fx.assign_techniques(plan, profile, auto_parts=auto_parts, duration=duration, beats=beats, style=style)
     kinetic_bg.assign_backgrounds(plan, profile)
+    kinetic_bg.drop_idle_cameras(plan)     # 背景が絵でないショットのうち、カメラが画に何も効かないものは still（W0 レビュー B8。条件は kinetic_bg の説明）
     kinetic_bg.assign_bg_images(plan, backgrounds)
     for cut in plan:
         if cut.get("growl") and not profile.get("kids"):
@@ -1224,6 +1229,33 @@ def shatter_pieces(im, q, seed):
         oy = sy * (20 + 90 * (1 - j)) * q * q + 150 * q * q * q
         out.append((piece, x0, y0, ox, oy))
     return out
+
+
+def plain_cut_colors(c, palette, kids, style):
+    """従来の経路（テーマなし）のカットの色。戻り値 (colors=(本文色, 縁の色, 差し色), palette_bg)。背景が画像のカットは palette_bg=None。
+    描画器の組み立てと、自動の割り当てが置いた意匠を試しに組む所（kinetic_auto）が、同じこの関数を呼ぶ（色の決め方を2か所に持たない）"""
+    if c["bg"] == "image":
+        if kids:
+            colors = ("#3A2A5A", "#FFFFFF", "#FF4F9A")
+        else:
+            colors = ("#FFFFFF", "#0B0B0F", style.get("caption_color", "#FF3B70"))
+        return colors, None
+    bg, text, stroke, accent = palette[c["bg"]]
+    return (text, stroke, accent), bg
+
+
+def trial_cut(plan, j, ctx):
+    """自動の割り当て（kinetic_auto）が plan[j] に置いた構図の意匠・字の加工の意匠が、描画器と同じ _Cut の組み立てで組めるかを試す。
+    通れば None、止まれば理由の文。plan は書き換えない（行の写しで組む）。色は plain_cut_colors（描画器の従来の経路と同じ関数）。
+    ctx＝{"beats", "style", "kids", "wa"}。プランの profile_kids・profile_wa は build_plan が後から入れるので、ここで補う"""
+    c = dict(plan[j], profile_kids=bool(ctx.get("kids")), profile_wa=bool(ctx.get("wa")))
+    palette = KIDS_PALETTE if ctx.get("kids") else DEFAULT_PALETTE
+    colors, palette_bg = plain_cut_colors(c, palette, bool(ctx.get("kids")), ctx.get("style") or {})
+    try:
+        _Cut(c, _shared_sprites(), colors, palette_bg, ctx.get("beats"))
+    except Exception as e:      # 組めない（LookError・RuntimeError・DesignError ほか）。意匠の側の理由で引き直すので、種類は問わない
+        return f"{type(e).__name__}: {e}"
+    return None
 
 
 class _Cut:
@@ -3323,6 +3355,61 @@ def _on_canvas(im, size, x, y):
     return c
 
 
+def trans_blocker(plan, j, interludes, interlude_spans=(), prev_item=None, cur_item=None):
+    """行 j（plan の位置）の頭の境目につなぎを掛けられない理由（文）。掛けられるなら None。**掛ける条件はここ1か所**
+    （描画器の検査・自動の割り当て kinetic_auto・測る道具が、この関数を呼ぶ）。条件は全部満たすこと：
+    前の行があり／前の行の終わりと今の開始の差が TRANS_GAP_SEC 未満／間奏の中ではなく／今の行が TRANS_MIN_CUT_SEC より長く／
+    前の行を direction で exit 名指ししていない（名指しした退場を黙って消さない）／着地の白（flash）と同じ境目ではない／
+    入りがつなぎで置き換えられるもの（trans_entrance_reason）／同じ行の続きを繋ぐ既存の送り（page・stack・align_to_prev・keep_rows）の境目ではない（J7）。
+    interludes＝find_interludes の戻り [(開始, 終了, 効果)]、interlude_spans＝テーマ付きの曲の direction の間奏（[{"t0","t1"}]。無ければ空）、
+    prev_item・cur_item＝direction の行の項目（無ければ None＝名指しなし）"""
+    prev_item, cur_item = prev_item or {}, cur_item or {}
+    c = plan[j]
+    if j == 0:
+        return "前の行が無いので、掛けられません"
+    prev = plan[j - 1]
+    gap = abs(prev["end"] - c["start"])
+    if gap >= TRANS_GAP_SEC:
+        return f"前の行{prev['index']}の終わり {prev['end']:.2f} 秒と、この行の開始 {c['start']:.2f} 秒の差が {gap:.3f} 秒です（{TRANS_GAP_SEC} 秒未満の境目だけに掛けられます）"
+    t = c["start"]
+    if any(sp["t0"] - 1e-6 <= t <= sp["t1"] + 1e-6 for sp in interlude_spans) or any(a - 1e-6 <= t <= b + 1e-6 for a, b, _n in interludes):
+        return f"境目（{t:.2f} 秒）が間奏・アウトロの区間の中です"
+    dur = c["end"] - c["start"]
+    if not dur > TRANS_MIN_CUT_SEC:
+        return f"この行の長さが {dur:.2f} 秒です（{TRANS_MIN_CUT_SEC} 秒より長い行だけに掛けられます）"
+    named = prev_item.get("exit")
+    if named is not None:
+        return (f"前の行{prev['index']}が exit（{named}）を名指ししています。つなぎは前の行の退場と今の行の入りを置き換えるので、"
+                f"監督が書いた退場を黙って消さず止めました（どちらかを外してください）")
+    if c.get("flash"):
+        return "着地の白（flash）と同じ境目には置きません（明るさの変化が二重になる）"
+    why_entrance = kinetic_parts.trans_entrance_reason(c.get("entrance"))
+    if why_entrance:
+        return f"この行の入りが {c['entrance']} です。{why_entrance}"
+    why_send = same_line_send(prev, c, cur_item)
+    if why_send:
+        return why_send
+    return None
+
+
+def same_line_send(prev, cur, cur_item=None):
+    """prev→cur の境目が「同じ行の続き」を既存の送りで繋ぐ境目なら、その理由（文）。違えば None（J7：つなぎは別の行の境目に置く）。
+    既存の送り＝page（前の行を右へ送る。cur が page の group の行）／stack（前の列を残す。prev と cur が同じ group）／align_to_prev（cur が前の行の先頭字に x をそろえる）／
+    keep_rows（direction の行の項目。cur が縦組みの列を歌詞の段のまま使う）。どれも「前の行をいまのフレームに出す」仕掛けなので、つなぎの A と二重になる。
+    送りは direction でだけ付く（自動の曲には無い）。止めるのは組み合わせだけで、部品は落とさない"""
+    cur_item = cur_item or {}
+    if cur.get("page_group") is not None:
+        return (f"この行は page（送り）の群{cur['page_group']}に入っています。同じ行の続きは送りで繋ぎ、つなぎは別の行の境目に置きます"
+                f"（送りもつなぎも前の行をいまのフレームに出すので二重になる）")
+    if cur.get("stack_group") is not None and cur.get("stack_group") == prev.get("stack_group"):
+        return (f"この境目は stack（残した列）の群{cur['stack_group']}の中です。同じ行の続きは残した列で繋ぎ、つなぎは別の行の境目に置きます")
+    if cur.get("align_to_prev") or cur_item.get("align_to_prev"):
+        return "この行は align_to_prev（前の行の先頭字に x をそろえる）です。同じ行の続きは送りで繋ぎ、つなぎは別の行の境目に置きます"
+    if cur_item.get("keep_rows"):
+        return "この行は keep_rows（縦組みの列を歌詞の段のまま使う）です。同じ行の続きは送りで繋ぎ、つなぎは別の行の境目に置きます"
+    return None
+
+
 class KineticRenderer:
     def _extend_last_cut(self, plan, duration):
         """hidden の行がある曲で、字幕に出す最後のカットの表示の終わりを、描画器に渡された曲の長さまで延ばす（U14）。
@@ -3361,6 +3448,7 @@ class KineticRenderer:
         scan_range: 点の層の全フレームの走査（_scan_points）をかける秒の範囲 (from, to)。None ＝ 全区間（従来。全編の書き出し・direction の登録）。
         描くフレームだけ走査すればよい経路（部分書き出し・GUI のプレビュー）が渡す。to < from なら走査しない（T35 R0-12）"""
         self._scan_range = scan_range
+        self._style = style
         # 字幕に出さない行（hidden。U13）：カットはプラン（plan_all）に残し、描画器は字幕に出す行だけで組む。
         # 行番号で引く所（区間の解決・stack・カウンターの出現）は plan_all、行番号→字幕に出す行の位置は pos_of_line（この2つだけで引く）。
         # 以後この関数の中の plan は字幕に出す行だけ。hidden が無い曲は plan_all is plan で、通る分岐が無い
@@ -3428,16 +3516,7 @@ class KineticRenderer:
                 self.look_notes.extend(cut_obj.look_notes)
                 self.cuts.append(cut_obj)
                 continue
-            if c["bg"] == "image":
-                if self.kids:
-                    colors = ("#3A2A5A", "#FFFFFF", "#FF4F9A")
-                else:
-                    colors = ("#FFFFFF", "#0B0B0F", style.get("caption_color", "#FF3B70"))
-                palette_bg = None
-            else:
-                bg, text, stroke, accent = self.palette[c["bg"]]
-                colors = (text, stroke, accent)
-                palette_bg = bg
+            colors, palette_bg = plain_cut_colors(c, self.palette, self.kids, style)
             self.cuts.append(_Cut(c, self.sprites, colors, palette_bg, beats))
         if self.themed:
             self._apply_align_to_prev()
@@ -3495,6 +3574,7 @@ class KineticRenderer:
         if self.themed and self._dir.get("points"):
             self._setup_points(look, beats)
             self._check_points()
+        self._resolve_auto_trans()
         for note in self.look_notes + self.impact_notes:
             print(f"      [書体] {note}")
 
@@ -5487,38 +5567,20 @@ class KineticRenderer:
     # --- 場面のつなぎ（カット間の転換。direction の行の項目 trans） ---
 
     def _trans_blocker(self, j, items):
-        """行 j（self.plan の位置）の頭の境目につなぎを掛けられない理由。掛けられるなら None。条件は全部満たすこと：
-        前の行があり／前の行の終わりと今の開始の差が TRANS_GAP_SEC 未満／間奏の中ではなく／今の行が TRANS_MIN_CUT_SEC より長く／
-        前の行を direction で exit 名指ししていない（名指しした退場を黙って消さない）／着地の白（flash）と同じ境目ではない"""
-        c = self.plan[j]
-        if j == 0:
-            return "前の行が無いので、掛けられません"
-        prev = self.plan[j - 1]
-        gap = abs(prev["end"] - c["start"])
-        if gap >= TRANS_GAP_SEC:
-            return f"前の行{prev['index']}の終わり {prev['end']:.2f} 秒と、この行の開始 {c['start']:.2f} 秒の差が {gap:.3f} 秒です（{TRANS_GAP_SEC} 秒未満の境目だけに掛けられます）"
-        t = c["start"]
-        if any(sp["t0"] - 1e-6 <= t <= sp["t1"] + 1e-6 for sp in self.interlude_spans) or any(a - 1e-6 <= t <= b + 1e-6 for a, b, _n in self.interludes):
-            return f"境目（{t:.2f} 秒）が間奏・アウトロの区間の中です"
-        dur = c["end"] - c["start"]
-        if not dur > TRANS_MIN_CUT_SEC:
-            return f"この行の長さが {dur:.2f} 秒です（{TRANS_MIN_CUT_SEC} 秒より長い行だけに掛けられます）"
-        named = items[prev["index"] - 1].get("exit") if 0 < prev["index"] <= len(items) else None
-        if named is not None:
-            return (f"前の行{prev['index']}が exit（{named}）を名指ししています。つなぎは前の行の退場と今の行の入りを置き換えるので、"
-                    f"監督が書いた退場を黙って消さず止めました（どちらかを外してください）")
-        if c.get("flash"):
-            return "着地の白（flash）と同じ境目には置きません（明るさの変化が二重になる）"
-        why_entrance = kinetic_parts.trans_entrance_reason(c.get("entrance"))
-        if why_entrance:
-            return f"この行の入りが {c['entrance']} です。{why_entrance}"
-        return None
+        """行 j（self.plan の位置）の頭の境目につなぎを掛けられない理由。掛けられるなら None。条件は trans_blocker（モジュールの関数。1か所）"""
+        def item_of(cut):
+            return items[cut["index"] - 1] if cut is not None and 0 < cut["index"] <= len(items) else {}
+
+        return trans_blocker(self.plan, j, self.interludes, getattr(self, "interlude_spans", ()),
+                             prev_item=item_of(self.plan[j - 1] if j > 0 else None), cur_item=item_of(self.plan[j]))
 
     def _trans_ctx(self, j):
         """つなぎの文脈（今の地の色・前の地の色・差し色）。差し色は既存の配色（accent、無ければ本文色）から、どちらの地にも読める色を選ぶ"""
         import look as look_mod
 
         c, p = self.plan[j], self.plan[j - 1]
+        if not self.themed:
+            return self._trans_ctx_plain(c, p, look_mod)
         pal, ppal = self.theme["palettes"][c["bg"]], self.theme["palettes"][p["bg"]]
 
         def readable(col):
@@ -5529,6 +5591,26 @@ class KineticRenderer:
         acc = next((x for x in first if readable(x)), pal["text"])
         acc2 = next((x for x in second if readable(x)), pal["text"])
         return kinetic_trans.Ctx(_hex(pal["bg"])[:3], _hex(ppal["bg"])[:3], _hex(acc)[:3], _hex(acc2)[:3])
+
+    def _trans_ctx_plain(self, c, p, look_mod):
+        """テーマの無い曲（従来の経路）のつなぎの文脈。地の色は、パレットの行ならパレットの地、背景が画像の行は画像の暗さの代表（パレット0の地。画像の平均は取らない）。
+        差し色は、既存のカットの色（差し色 → 本文色）から、どちらの地にも読める色を選ぶ（テーマ付きの _trans_ctx と同じ選び方）"""
+        def face(cut):
+            colors, palette_bg = plain_cut_colors(cut, self.palette, self.kids, self._style)
+            bg = palette_bg if palette_bg is not None else self.palette[0][0]
+            return bg, colors[0], colors[2]
+
+        bg, text, acc_ = face(c)
+        pbg, ptext, pacc = face(p)
+
+        def readable(col):
+            return look_mod.contrast(col, bg) >= 1.8 and look_mod.contrast(col, pbg) >= 1.4
+
+        first = [x for x in (acc_, text) if x]
+        second = [x for x in (text, acc_) if x]
+        acc = next((x for x in first if readable(x)), text)
+        acc2 = next((x for x in second if readable(x)), text)
+        return kinetic_trans.Ctx(_hex(bg)[:3], _hex(pbg)[:3], _hex(acc)[:3], _hex(acc2)[:3])
 
     def _trans_prepare(self):
         """場面のつなぎの検査と準備（プランの trans を持つ行だけ。無い曲は空のまま何も通らない）。検査は止める：名前が登録表にある・掛ける条件（_trans_blocker）。
@@ -5546,17 +5628,30 @@ class KineticRenderer:
             return
         from look import LookError
 
-        if not self.themed:
-            raise LookError(f"direction: 行{sel[0][1]['index']} の trans はテーマを使う曲でだけ使えます")
+        if not self.themed and not all(c.get("trans_auto") for _j, c in sel):
+            raise LookError(f"direction: 行{next(c for _j, c in sel if not c.get('trans_auto'))['index']} の trans はテーマを使う曲でだけ使えます")
         ok = kinetic_parts.names("trans", direction=True)
-        items = _direction_items(self._dir, len(self.plan_all)) if self._dir else []
+        items = _direction_items(self._dir, len(self.plan_all)) if getattr(self, "_dir", None) else []
+        keep = []
         for j, c in sel:
             name = c["trans"]
-            if name not in ok:
-                raise LookError(f"direction: 行{c['index']} の trans '{name}' は未対応です（使える名前：{', '.join(ok)}）")
-            why = self._trans_blocker(j, items)
-            if why:
-                raise LookError(f"direction: 行{c['index']} の trans '{name}' を掛けられません。{why}")
+            if c.get("trans_auto"):
+                # 自動の割り当てが置いたつなぎ（kinetic_auto）。ユーザーが直せる direction が無いので、掛けられなくなっていたら止めずに外して注を残す
+                why = None if name in kinetic_trans.KINDS else f"つなぎ '{name}' は作っていません"
+                why = why or self._trans_blocker(j, items)
+                if why:
+                    self._trans_dropped.append(f"行{c['index']}：自動のつなぎ '{name}' は掛けませんでした。{why}")
+                    continue
+            else:
+                if name not in ok:
+                    raise LookError(f"direction: 行{c['index']} の trans '{name}' は未対応です（使える名前：{', '.join(ok)}）")
+                why = self._trans_blocker(j, items)
+                if why:
+                    raise LookError(f"direction: 行{c['index']} の trans '{name}' を掛けられません。{why}")
+            keep.append((j, c))
+        sel = keep
+        if not sel:
+            return
         self._cuts_orig = [o.cut for o in self.cuts]       # 置き換える前の cut（予算で外した境目の置き換えを戻すため）
         for j, c in sel:
             dur = c["end"] - c["start"]
@@ -5566,7 +5661,7 @@ class KineticRenderer:
                                          f"（{kinetic_trans.SEC_MIN}〜min({kinetic_trans.SEC_MAX}, 行の長さ × {kinetic_trans.CUT_RATIO})）")
             self._trans_recs.append({"j": j, "name": c["trans"], "sec": sec, "sec0": sec, "clipped": clipped, "t0": c["start"], "t1": c["start"] + sec,
                                      "params": kinetic_trans.params(c["trans"], TRANS_SEED + int(c.get("trans_seed", 0)), c["index"], VIDEO_SIZE),
-                                     "ctx": self._trans_ctx(j)})
+                                     "ctx": self._trans_ctx(j), "auto": bool(c.get("trans_auto"))})
             over_prev, over_cur = kinetic_parts.trans_replacement(self.plan[j - 1], c)
             if over_cur and c.get("entrance") not in (None, "cut"):
                 self._trans_notes.append(f"行{c['index']}：入り {c['entrance']} はつなぎに置き換えられる（入りの動きは出ない。行の最後まで続く入りも含めて）")
@@ -5751,8 +5846,34 @@ class KineticRenderer:
         finally:
             pool.shutdown(wait=True)
 
+    def _flicker_worst(self, r, pool, row_of, mf):
+        """つなぎ r 1回ぶんの事前検査（A を前に・つなぎの全フレーム・B を後ろに並べて、書き出し後の検査器と同じ評価に通す）。戻り値 (1秒の最大の往復回数, その窓の名前)"""
+        A = self._trans_A(r)
+        B = self._frame_core(r["t1"])
+        # 窓の平均（縮小・線形化。重い）は並べて計算し、画は 1 枚ずつ（_frame_core・blend は描画器の状態を使うので並べない）順に描く
+        f_a, f_b = pool.submit(row_of, A), pool.submit(row_of, B)
+        futs = []
+        k = int(math.ceil(r["t0"] * FPS - 1e-9))
+        while k / FPS < r["t1"] - 1e-9:
+            p = round((k / FPS - r["t0"]) / r["sec"], 9)
+            im = A if not p > 0 else kinetic_trans.blend(r["name"], A, B, p, r["params"], r["ctx"], dp=1.0 / (FPS * r["sec"]))
+            futs.append(pool.submit(row_of, im))
+            k += 1
+        row_a, row_b = f_a.result(), f_b.result()
+        m = mf.FlickerMeter(FPS, strict_g12=True)
+        m.rows += [row_a] * int(round(TRANS_FLICKER_PRE_SEC * FPS))
+        m.rows += [f.result() for f in futs]
+        m.rows += [row_b] * int(round(TRANS_FLICKER_PRE_SEC * FPS))
+        s = m.result()["summary"]
+        g = s["g12_warn"]
+        worst = max(g["max_events_1s"], s["worst_max_events_1s"])
+        where = g["worst_window"] if g["max_events_1s"] >= s["worst_max_events_1s"] else s["worst_window"]
+        return worst, where
+
     def _check_trans_flicker(self, pool, row_of, mf, LookError, notes, t_start, t_end):
         for r in self._trans_recs:
+            if r.get("auto"):
+                continue            # 自動のつなぎは描画器を組んだ直後に見てある（_resolve_auto_trans。範囲に関わらず全部）
             if t_start is not None and r["t1"] < t_start - 1e-9:
                 continue
             if t_end is not None and r["t0"] > t_end + 1e-9:
@@ -5760,27 +5881,8 @@ class KineticRenderer:
             if not self._trans_ok_now(r):
                 self._trans_skipped_rows.add(self.plan[r["j"]]["index"])       # 検査しない境目も報告に載せる（描くときも同じ理由で掛けない）
                 continue
-            A = self._trans_A(r)
-            B = self._frame_core(r["t1"])
-            # 窓の平均（縮小・線形化。重い）は並べて計算し、画は 1 枚ずつ（_frame_core・blend は描画器の状態を使うので並べない）順に描く
-            f_a, f_b = pool.submit(row_of, A), pool.submit(row_of, B)
-            futs = []
-            k = int(math.ceil(r["t0"] * FPS - 1e-9))
-            while k / FPS < r["t1"] - 1e-9:
-                p = round((k / FPS - r["t0"]) / r["sec"], 9)
-                im = A if not p > 0 else kinetic_trans.blend(r["name"], A, B, p, r["params"], r["ctx"], dp=1.0 / (FPS * r["sec"]))
-                futs.append(pool.submit(row_of, im))
-                k += 1
-            row_a, row_b = f_a.result(), f_b.result()
-            m = mf.FlickerMeter(FPS, strict_g12=True)
-            m.rows += [row_a] * int(round(TRANS_FLICKER_PRE_SEC * FPS))
-            m.rows += [f.result() for f in futs]
-            m.rows += [row_b] * int(round(TRANS_FLICKER_PRE_SEC * FPS))
-            s = m.result()["summary"]
-            g = s["g12_warn"]
-            worst = max(g["max_events_1s"], s["worst_max_events_1s"])
+            worst, where = self._flicker_worst(r, pool, row_of, mf)
             row = self.plan[r["j"]]["index"]
-            where = g["worst_window"] if g["max_events_1s"] >= s["worst_max_events_1s"] else s["worst_window"]
             if worst >= mf.FAIL_N:
                 raise LookError(f"direction: 行{row} の trans '{r['name']}'（{r['t0']:.2f} 秒）は、つなぎの中で窓（{where}）の明るさが 1秒に {worst} 回以上、大きく往復します"
                                 f"（点滅の規則：3回/秒以上は出さない。360×480 の窓で測っています）。行の項目 trans_seed を変えて向き・本数を引き直すか、別のつなぎにしてください。止めました")
@@ -5789,6 +5891,60 @@ class KineticRenderer:
         self._trans_release()
         self._trans_notes.extend(n for n in notes if n not in self._trans_notes)
         return notes
+
+    def _resolve_auto_trans(self):
+        """自動のつなぎ（trans_auto。kinetic_auto が置く）の点滅の事前検査。描画器を組んだ直後に、**範囲に関わらず**全部見る（部分書き出しと全編で同じ結果にするため）。
+        direction で名指ししたつなぎは、不合格なら止めて監督に trans_seed を引き直させる。自動のつなぎには直す人がいないので、止めずに：
+        向き・本数を引き直す（種 1〜AUTO_TRANS_RESEEDS。決まった順なので同じ入力なら同じ結果）→ 直らなければそのつなぎだけ掛けない（注を残す）。
+        2 回/秒は警告として注に残す。TRANS_FLICKER_CHECK が False の道具では見ない"""
+        autos = [r for r in self._trans_recs if r.get("auto")]
+        if not autos or not TRANS_FLICKER_CHECK:
+            return
+        import measure_flicker as mf
+        from concurrent.futures import ThreadPoolExecutor
+
+        def row_of(im):
+            return mf.window_means(mf.small_from_frame(np.asarray(im)))
+
+        pool = ThreadPoolExecutor(max_workers=TRANS_FLICKER_THREADS, thread_name_prefix="trans_flicker")
+        dropped = []
+        try:
+            for r in autos:
+                if not self._trans_ok_now(r):
+                    continue
+                row = self.plan[r["j"]]["index"]
+                worst, where = self._flicker_worst(r, pool, row_of, mf)
+                k = 0
+                while worst >= mf.FAIL_N and k < AUTO_TRANS_RESEEDS:
+                    k += 1
+                    r["params"] = kinetic_trans.params(r["name"], TRANS_SEED + k, row, VIDEO_SIZE)
+                    worst, where = self._flicker_worst(r, pool, row_of, mf)
+                if worst >= mf.FAIL_N:
+                    dropped.append((r, worst, where))
+                    continue
+                if k:
+                    self._trans_notes.append(f"行{row}：自動のつなぎ '{r['name']}' は向き・本数を {k} 回引き直して点滅の規則に収めた（種 {TRANS_SEED + k}）")
+                if worst >= mf.WARN_N:
+                    self._trans_notes.append(f"行{row}：trans '{r['name']}' はつなぎの中で窓（{where}）の明るさが 1秒に {worst} 回往復する（警告。3回で外す）")
+        finally:
+            pool.shutdown(wait=True)
+        self._trans_release()
+        if not dropped:
+            return
+        for r, worst, where in dropped:
+            idx = self.plan[r["j"]]["index"]
+            self._trans_recs.remove(r)
+            self._trans_notes[:] = [n for n in self._trans_notes if not n.startswith(f"行{idx}：")]
+            self._trans_dropped.append(f"行{idx}：自動のつなぎ '{r['name']}' は掛けませんでした。つなぎの中で窓（{where}）の明るさが 1秒に {worst} 回以上往復し、"
+                                       f"向き・本数の引き直し {AUTO_TRANS_RESEEDS} 回でも直りませんでした（点滅の規則：3回/秒以上は出さない）")
+        # 外した境目の置き換えを戻し、見え始め・表示の終わり・つなぎの時間をやり直す
+        self._trans_apply()
+        self.entry_log = {}
+        self._compute_shown()
+        self._trans_end = {}
+        self._trans_t0s = [r["t0"] for r in self._trans_recs]
+        self._trans_windows()
+        self._trans_notes[:] = list(dict.fromkeys(self._trans_notes))
 
     def trans_skipped_lines(self):
         """描く直前の再確認（_trans_ok_now）で外れて、つなぎを掛けずに書き出した境目の報告（書き出しの最後に出す）。外れが無ければ空。歌詞は書かない"""
@@ -6162,7 +6318,7 @@ def render_motion_sheets(renderer, out_dir, cuts_per_sheet=8, safe_overlay=False
     return sheets
 
 
-PLAN_VERSION = 13
+PLAN_VERSION = 14       # 14（W4）：自動の割り当てに構図の意匠・字の加工の意匠・場面のつなぎが入り、背景が絵でないショットのカメラを still にした。
 
 
 def _direction_items(direction, n_lines):
@@ -6970,11 +7126,14 @@ def prepare_plan(cache_dir, alignment, sections, beats, style, *, meta=None, bac
     if theme:
         header = [f"<!-- 見た目: {theme_name}（{look.theme_digest(theme)}） -->"] + [
             f"<!-- 役 {r}: {f['family']} {f['style']} index {f['index']} {f['path']} -->" for r, f in fonts.items()]
+    # 自動の部品（構図の意匠・字の加工の意匠・場面のつなぎ。W4）を置くのは、テーマなし・direction なしの曲だけ
+    # （direction のある曲は演出設計書が名指しした部品だけ。テーマだけの曲は意匠を組む道が従来の経路と違うので置かない）
+    auto_parts = direction is None and theme is None
     kwargs = dict(meta=meta, backgrounds=backgrounds, sung_ends=sung_ends, tails=tails, fixed_ends=fixed,
-                  duration=duration, post=post, hiddens=hiddens)
+                  duration=duration, post=post, hiddens=hiddens, auto_parts=auto_parts)
     if plan_path is None:
         plan = post(build_plan(alignment, sections, beats, eff_style, meta, backgrounds, sung_ends=sung_ends,
-                               tails=tails, fixed_ends=fixed, duration=duration, hiddens=hiddens))
+                               tails=tails, fixed_ends=fixed, duration=duration, hiddens=hiddens, auto_parts=auto_parts))
     else:
         plan = load_or_build_plan(plan_path, alignment, sections, beats, eff_style, replan=replan,
                                   variant=variant, md_header=header, **kwargs)
@@ -6988,7 +7147,7 @@ def prepare_plan(cache_dir, alignment, sections, beats, style, *, meta=None, bac
 
 def load_or_build_plan(plan_path, alignment, sections, beats, style, replan=False, meta=None, backgrounds=None,
                        sung_ends=None, tails=None, fixed_ends=None, duration=None, variant=None, post=None,
-                       md_header=None, hiddens=None):
+                       md_header=None, hiddens=None, auto_parts=False):
     """variant: 既定の経路では None。それ以外（歌い終わり方式・テーマ・direction）は設計を決める入力の digest。
     保存する JSON には variant を既定の経路以外のときだけ書く（既存の曲のファイルは1バイトも変わらない）。"""
     plan_path = Path(plan_path)
@@ -7010,7 +7169,7 @@ def load_or_build_plan(plan_path, alignment, sections, beats, style, replan=Fals
         shutil.copy2(plan_path, bak)
         print(f"      既存の {plan_path.name} を退避: {bak.name}")
     plan = build_plan(alignment, sections, beats, style, meta, backgrounds, sung_ends=sung_ends,
-                      tails=tails, fixed_ends=fixed_ends, duration=duration, hiddens=hiddens)
+                      tails=tails, fixed_ends=fixed_ends, duration=duration, hiddens=hiddens, auto_parts=auto_parts)
     if post is not None:
         plan = post(plan)
     plan_path.parent.mkdir(parents=True, exist_ok=True)

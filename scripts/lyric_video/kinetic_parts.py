@@ -281,6 +281,19 @@ _AUTO_OFF = {
              ("decor", "kanji"), ("enter", "neon"), ("decor", "wall"), ("decor", "tunnel"), ("decor", "radial"), ("hold", "jitter"),
              ("exit", "fall"), ("treat", "long_shadow")),
 }
+# W2・W3・W1 の部品（構図の意匠 design・字の加工の意匠 treat_design・つなぎ trans の採用）には気分のタグを付けない：どの曲の候補にも入る（tags は always のみ）。
+# 理由＝「実装できるものはまず実装。使って不要なものは排除する」（先に絞らない）。気分に当てる判断（和の曲に札、など）は mv-type／mv-director のもので、推測で埋めない。
+# 使い分けは、気分ではなく重み w（いまは全部 1.0）と、直前に使ったものを下げる novelty（kinetic_auto）でつける。
+# 字の加工は子ども向けの書体・neon の入りには掛けられない（_Cut が止める）ので kids では外す
+for _n, _p_ in PARTS["design"].items():
+    _AUTO_TAGS[("design", _n)] = ("always",)
+for _n, _p_ in PARTS["treat_design"].items():
+    _AUTO_TAGS[("treat_design", _n)] = ("always",)
+    _AUTO_OFF.setdefault("kids", ())
+    _AUTO_OFF["kids"] = _AUTO_OFF["kids"] + (("treat_design", _n),)
+for _n, _p_ in PARTS["trans"].items():
+    if _p_["status"] == "採用":
+        _AUTO_TAGS[("trans", _n)] = ("always",)
 for (_g, _n), _t in _AUTO_TAGS.items():
     PARTS[_g][_n]["tags"] = _t
 for _mood, _lst in _AUTO_OFF.items():
@@ -683,6 +696,7 @@ def check_enabled_equivalence():
 
     bad = []
     n = 0
+    universe = {f"{g_}:{n_}" for n_, g_ in _LEGACY_GROUP.items()}
     grid = (
         (0.0, 0.079, 0.08, 0.2),            # repeat_ratio
         (0.0, 0.249, 0.25, 0.3),            # kanji_ratio
@@ -693,7 +707,7 @@ def check_enabled_equivalence():
     for rr, kr, bpm, dens, wa, pop, hq, kids in itertools.product(*grid):
         prof = {"repeat_ratio": rr, "kanji_ratio": kr, "bpm": bpm, "density": dens, "wa": wa, "pop": pop, "has_quiet": hq, "kids": kids}
         old = {f"{_LEGACY_GROUP[x]}:{x}" for x in _legacy_enabled_techniques(prof)}
-        new = kinetic_fx.enabled_techniques(prof)
+        new = kinetic_fx.enabled_techniques(prof) & universe       # 比べるのは凍結した if の列が持っていた部品の範囲（W2・W3・W1 の部品は後から表に足したもの）
         n += 1
         if old != new:
             bad.append(f"{prof}: 凍結した if の列にだけ {sorted(old - new)} / 表から引いた側にだけ {sorted(new - old)}")

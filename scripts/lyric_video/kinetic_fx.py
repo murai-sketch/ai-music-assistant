@@ -25,6 +25,7 @@ import math
 import re
 import unicodedata
 
+import kinetic_auto
 import kinetic_parts
 from align import detect_language
 
@@ -156,9 +157,10 @@ def enabled_techniques(profile):
     return on
 
 
-def assign_techniques(plan, profile):
+def assign_techniques(plan, profile, auto_parts=False, duration=None, beats=None, style=None):
     """plan の各カットに decor / texture / exit / hold / emphasis を割り当てる。
-    必要に応じて motion / entrance / layout も置き換える。"""
+    必要に応じて motion / entrance / layout も置き換える。
+    auto_parts（W4）：True のとき、最後に構図の意匠・字の加工の意匠・場面のつなぎを置く（kinetic_auto）。既定の False は置かない（今までと同じ）。"""
     on = enabled_techniques(profile)          # 「群:名前」の集合（同じ名前が群をまたぐので、群を付けて持つ）
 
     def has(group, name):
@@ -272,6 +274,9 @@ def assign_techniques(plan, profile):
         if dur < 0.9 and c["decor"] not in (None, "radial"):
             c["decor"] = None
         prev_decor = c["decor"]
+    if auto_parts:
+        # 構図の意匠は layout を、字の加工は treat を、つなぎは trans を置く。構図は assign_backgrounds（under の判定が layout を読む）より前に決める
+        kinetic_auto.assign(plan, on, duration=duration, beats=beats, style=style, kids=bool(kids), wa=bool(profile.get("wa")))
     return plan
 
 
