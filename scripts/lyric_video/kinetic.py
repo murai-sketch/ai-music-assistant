@@ -84,28 +84,30 @@ def palette_for(plan):
     return KIDS_PALETTE if any(c.get("profile_kids") for c in plan) else DEFAULT_PALETTE
 
 
-# 言葉 → 動き。先に書いたものが優先
+# 言葉 → 動き。先に書いたものが優先。動きの名前は「群:名前」（erase は退場の動き＝exit 群。fall は入り＝enter 群。同じ名前が群をまたぐので群を付けて持つ）。
+# プランの motion・entrance の欄に置くのは名前だけ（_pick_meaning・build_plan が bare で外す）
+_Q = kinetic_parts.q
 MEANING_RULES = [
-    (("刃", "斬", "切", "刑", "裂"), "slash"),
-    (("消", "隠", "忘", "失"), "erase"),
-    (("落", "堕", "沈", "崩"), "fall"),
-    (("晒", "広", "拡", "散"), "spread"),
-    (("集", "詰", "閉", "寄"), "converge"),
-    (("回", "巡", "変", "転"), "rotate"),
-    (("逃", "速", "早", "走", "追"), "dash"),
-    (("燃", "炎", "怒", "叫"), "shake"),
-    (("大", "巨", "増", "膨"), "grow"),
-    (("息", "浮", "軽", "舞"), "float"),
+    (("刃", "斬", "切", "刑", "裂"), _Q("enter", "slash")),
+    (("消", "隠", "忘", "失"), _Q("exit", "erase")),
+    (("落", "堕", "沈", "崩"), _Q("enter", "fall")),
+    (("晒", "広", "拡", "散"), _Q("enter", "spread")),
+    (("集", "詰", "閉", "寄"), _Q("enter", "converge")),
+    (("回", "巡", "変", "転"), _Q("enter", "rotate")),
+    (("逃", "速", "早", "走", "追"), _Q("enter", "dash")),
+    (("燃", "炎", "怒", "叫"), _Q("enter", "shake")),
+    (("大", "巨", "増", "膨"), _Q("enter", "grow")),
+    (("息", "浮", "軽", "舞"), _Q("enter", "float")),
     # 仮名の擬音・動詞（一般的な語）
-    (("きら", "ぴか", "かがや", "ひか"), "grow"),
-    (("ころ", "ぐる", "くる", "まわ"), "rotate"),
-    (("ぴょん", "じゃんぷ", "ジャンプ", "はね", "とぶ"), "bounce"),
-    (("だっしゅ", "ダッシュ", "はし", "にげ"), "dash"),
+    (("きら", "ぴか", "かがや", "ひか"), _Q("enter", "grow")),
+    (("ころ", "ぐる", "くる", "まわ"), _Q("enter", "rotate")),
+    (("ぴょん", "じゃんぷ", "ジャンプ", "はね", "とぶ"), _Q("enter", "bounce")),
+    (("だっしゅ", "ダッシュ", "はし", "にげ"), _Q("enter", "dash")),
 ]
 
-VERSE_MOTIONS = ["slide_l", "stagger", "mask", "slide_r", "rotate", "stagger", "spread", "mask"]
-QUIET_MOTIONS = ["mask", "float"]
-HOOK_MOTIONS = ["slam", "grow", "slam", "converge"]
+VERSE_MOTIONS = [_Q("enter", n) for n in ("slide_l", "stagger", "mask", "slide_r", "rotate", "stagger", "spread", "mask")]
+QUIET_MOTIONS = [_Q("enter", n) for n in ("mask", "float")]
+HOOK_MOTIONS = [_Q("enter", n) for n in ("slam", "grow", "slam", "converge")]
 LAYOUTS = ["center", "left", "right", "vertical", "diagonal", "arc"]
 # direction で名指ししたときだけ出る構図。LAYOUTS（自動の循環）には足さない（足すと direction の無い全曲の構図がずれる）。原理と意匠は kinetic_layout
 LAYOUTS_DIRECTION = LAYOUTS + list(kinetic_layout.PRINCIPLES)
@@ -256,9 +258,10 @@ def _clean_len(text):
 
 
 def _pick_meaning(text):
+    """言葉に合う動きの名前（群を外した名前。プランに置く値）。無ければ None"""
     for keys, motion in MEANING_RULES:
         if any(k in text for k in keys):
-            return motion
+            return kinetic_parts.bare(motion)
     return None
 
 
@@ -675,12 +678,12 @@ def build_plan(alignment, sections, beats, style, meta=None, backgrounds=None, s
         if growl:
             motion = "shake"
         elif level == 1:
-            motion = "erase" if meaning == "erase" else QUIET_MOTIONS[i % len(QUIET_MOTIONS)]
+            motion = "erase" if meaning == "erase" else kinetic_parts.bare(QUIET_MOTIONS[i % len(QUIET_MOTIONS)])
         elif level == 3:
-            motion = meaning if meaning in ("slash", "shake", "spread", "fall", "erase") else HOOK_MOTIONS[hook_i % len(HOOK_MOTIONS)]
+            motion = meaning if meaning in ("slash", "shake", "spread", "fall", "erase") else kinetic_parts.bare(HOOK_MOTIONS[hook_i % len(HOOK_MOTIONS)])
             hook_i += 1
         else:
-            motion = meaning or VERSE_MOTIONS[verse_i % len(VERSE_MOTIONS)]
+            motion = meaning or kinetic_parts.bare(VERSE_MOTIONS[verse_i % len(VERSE_MOTIONS)])
             verse_i += 1
         if motion == "erase":
             entrance = "mask"

@@ -27,12 +27,16 @@ import math
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
+import kinetic_parts
+
 VIDEO_SIZE = (1080, 1920)
 HALF = (VIDEO_SIZE[0] // 2, VIDEO_SIZE[1] // 2)
 
-PATTERNS_WA = ["seigaiha", "checker", "stripes", "halftone"]
-PATTERNS_POP = ["dots", "waves", "rings", "stripes"]
-PATTERNS_DEFAULT = ["stripes", "dots", "rings", "halftone", "waves"]
+# 背景の模様の名前は「群:名前」（rings は装飾にも背景の模様にある。同じ名前が群をまたぐので群を付けて持つ）。bgfx（プランの欄）に置くのは bare の名前（"pattern:" ＋ 名前）
+PATTERNS_WA = [kinetic_parts.q("bg", n) for n in ("seigaiha", "checker", "stripes", "halftone")]
+PATTERNS_POP = [kinetic_parts.q("bg", n) for n in ("dots", "waves", "rings", "stripes")]
+PATTERNS_DEFAULT = [kinetic_parts.q("bg", n) for n in ("stripes", "dots", "rings", "halftone", "waves")]
+PATTERNS_KIDS = [kinetic_parts.q("bg", n) for n in ("dots", "waves", "rings", "checker")]
 BUSY_DECOR = ("wall", "tunnel", "rings", "radial", "tape")
 
 
@@ -53,7 +57,7 @@ def _mix(a, b, t):
 def assign_backgrounds(plan, profile):
     """ショットごとに bgfx、カットごとに under / card、背景の切り替え方 wipe を決める。"""
     if profile.get("kids"):
-        patterns, wipe_kinds = ["dots", "waves", "rings", "checker"], ["circle", "circle", "straight"]
+        patterns, wipe_kinds = PATTERNS_KIDS, ["circle", "circle", "straight"]
     elif profile.get("wa"):
         patterns, wipe_kinds = PATTERNS_WA, ["torn", "straight"]
     elif profile.get("pop"):
@@ -72,7 +76,7 @@ def assign_backgrounds(plan, profile):
                 shot_fx[sh] = "duotone" if image_shots % 3 == 0 and c["level"] >= 2 and not kids else None
             else:
                 solid_shots += 1
-                shot_fx[sh] = "pattern:" + patterns[solid_shots % len(patterns)] if solid_shots % 2 == 0 or c["level"] == 3 else None
+                shot_fx[sh] = "pattern:" + kinetic_parts.bare(patterns[solid_shots % len(patterns)]) if solid_shots % 2 == 0 or c["level"] == 3 else None
         c["bgfx"] = shot_fx[sh]
         if c.get("decor") in BUSY_DECOR and (c["bgfx"] or "").startswith("pattern"):
             c["bgfx"] = None

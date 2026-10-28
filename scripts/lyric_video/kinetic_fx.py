@@ -116,46 +116,56 @@ def song_profile(alignment, sections, beats, meta=None):
     }
 
 
-def enabled_techniques(profile):
-    on = set()
+def profile_moods(profile):
+    """曲の性格 → 気分の鍵の集合（鍵の意味は kinetic_parts の MOODS の説明）。条件の数字はここだけが持つ"""
+    m = {"always"}
     if profile["repeat_ratio"] >= 0.08:
-        on |= {"wall", "tunnel"}
+        m.add("repeat")
     if profile["kanji_ratio"] >= 0.25:
-        on |= {"kanji", "emphasis"}
+        m.add("kanji")
     if profile["bpm"] >= 128:
-        on |= {"tape", "split", "fly", "shatter"}
+        m.add("fast")
     if profile["wa"]:
-        on |= {"radial", "stamp", "misregister", "rings"}
+        m.add("wa")
     elif profile["pop"]:
-        on |= {"neon", "rings"}
+        m.add("pop")
     if profile["bpm"] < 100 or profile["density"] < 2.5:
-        on |= {"scatter", "grid", "grain"}
+        m.add("slow")
     if profile["has_quiet"]:
-        on |= {"grain", "scatter", "heartbeat"}
-    if not on & {"wall", "tunnel", "rings", "tape", "radial", "kanji"}:
-        on |= {"wall", "radial"}
-    # 保持（行が止まっている間の小さな動き）と、間のある退場
-    on |= {"breathe", "drift"}
-    if profile["bpm"] >= 128:
-        on |= {"jitter"}
+        m.add("quiet")
     if profile["bpm"] >= 110:
-        on |= {"fall"}
-    if not profile["wa"] and profile["bpm"] >= 110:
-        on |= {"long_shadow"}
+        m.add("mid")
+        if not profile["wa"]:
+            m.add("mid_modern")
     if profile.get("kids"):
-        # 幼児と親向け: 攻撃的な部品を外し、弾む・きらめく部品にする
-        on -= {"tape", "split", "shatter", "stamp", "misregister", "grain", "kanji",
-               "neon", "wall", "tunnel", "radial", "jitter", "fall", "long_shadow"}
-        on |= {"rings", "scatter", "heartbeat", "sparkle", "bounce", "wave"}
+        m.add("kids")
+    return m
+
+
+def enabled_techniques(profile):
+    """この曲で使える部品の「群:名前」の集合。曲の性格 → 気分（profile_moods）→ 表（kinetic_parts の tags・off）で引く。
+    部品の名前は式の中に書かない。順序は、(1) kids 以外の気分で足す (2) 床：背景の賑やかな装飾が1つも無ければ wall と radial を足す
+    (3) kids なら攻撃的な部品を外して、弾む・きらめく部品を足す（外すのが先）"""
+    moods = profile_moods(profile)
+    on = kinetic_parts.by_mood(moods - {"kids"})
+    if not on & set(kinetic_parts.FLOOR_BUSY):
+        on |= set(kinetic_parts.FLOOR_ADD)
+    if "kids" in moods:
+        on -= kinetic_parts.off_by_mood("kids")
+        on |= kinetic_parts.by_mood({"kids"})
     return on
 
 
 def assign_techniques(plan, profile):
     """plan の各カットに decor / texture / exit / hold / emphasis を割り当てる。
     必要に応じて motion / entrance / layout も置き換える。"""
-    on = enabled_techniques(profile)
-    hook_order = [d for d in ("tunnel", "wall", "rings", "radial", "tape", "sparkle") if d in on]
-    verse_order = [d for d in ("tape", "kanji", "wall", "radial", "sparkle") if d in on]
+    on = enabled_techniques(profile)          # 「群:名前」の集合（同じ名前が群をまたぐので、群を付けて持つ）
+
+    def has(group, name):
+        return kinetic_parts.q(group, name) in on
+
+    hook_order = [d for d in ("tunnel", "wall", "rings", "radial", "tape", "sparkle") if has("decor", d)]
+    verse_order = [d for d in ("tape", "kanji", "wall", "radial", "sparkle") if has("decor", d)]
     kids = profile.get("kids")
     prev_decor = None
     hook_k = verse_k = 0
@@ -180,27 +190,27 @@ def assign_techniques(plan, profile):
                     d = order[(hook_k + 1) % len(order)]
                 c["decor"] = d
                 hook_k += 1
-            if "stamp" in on and c["entrance"] == "slam" and len(clean) <= 6 and i % 2 == 0:
+            if has("enter", "stamp") and c["entrance"] == "slam" and len(clean) <= 6 and i % 2 == 0:
                 c["motion"] = c["entrance"] = "stamp"
-            if "misregister" in on and c["bg"] in (2, 3) and c["decor"] != "tunnel":
+            if has("treat", "misregister") and c["bg"] in (2, 3) and c["decor"] != "tunnel":
                 c["texture"] = "misregister"
-            if "split" in on and any(w in text for w in BREAK_WORDS):
+            if has("exit", "split") and any(w in text for w in BREAK_WORDS):
                 c["exit"] = "split"
-            elif ("shatter" in on and nxt is not None and nxt["section"] != c["section"]
+            elif (has("exit", "shatter") and nxt is not None and nxt["section"] != c["section"]
                     and hook_k % 2 == 1):
                 # サビの締め。文字が砕けて飛び、次の区分へ渡す
                 c["exit"] = "shatter"
-            elif "fly" in on and nxt is not None and nxt["section"] != c["section"]:
+            elif has("exit", "fly") and nxt is not None and nxt["section"] != c["section"]:
                 c["exit"] = "fly"
         elif c["level"] == 1:
-            if "kanji" in on and has_kanji and dur >= 1.5 and i % 2 == 0:
+            if has("decor", "kanji") and has_kanji and dur >= 1.5 and i % 2 == 0:
                 c["decor"] = "kanji"
-            c["texture"] = "grain" if "grain" in on else None
-            if "scatter" in on and len(clean) <= 6 and len(c["rows"]) == 1 and c["layout"] != "vertical" and i % 2 == 0:
+            c["texture"] = "grain" if has("treat", "grain") else None
+            if has("enter", "scatter") and len(clean) <= 6 and len(c["rows"]) == 1 and c["layout"] != "vertical" and i % 2 == 0:
                 c["motion"] = c["entrance"] = "scatter"
-            if "heartbeat" in on and (len(clean) <= 4 or any(w in text for w in HEART_WORDS)):
+            if has("hold", "heartbeat") and (len(clean) <= 4 or any(w in text for w in HEART_WORDS)):
                 c["hold"] = "heartbeat"
-            if "neon" in on and c["motion"] != "scatter":
+            if has("enter", "neon") and c["motion"] != "scatter":
                 c["motion"] = c["entrance"] = "neon"
         else:
             if dur >= 1.2 and verse_order and verse_k % 2 == 0:
@@ -214,21 +224,21 @@ def assign_techniques(plan, profile):
                 if d != prev_decor:
                     c["decor"] = d
             verse_k += 1
-            if "grid" in on and len(clean) == 4 and len(c["rows"]) == 1 and c["layout"] != "vertical":
+            if has("layout", "grid") and len(clean) == 4 and len(c["rows"]) == 1 and c["layout"] != "vertical":
                 c["layout"] = "grid"
                 c["motion"] = c["entrance"] = "pop"
-            elif ("scatter" in on and len(clean) <= 6 and len(c["rows"]) == 1 and verse_k % 3 == 0
+            elif (has("enter", "scatter") and len(clean) <= 6 and len(c["rows"]) == 1 and verse_k % 3 == 0
                   and c["layout"] != "vertical"):
                 c["motion"] = c["entrance"] = "scatter"
-            if "emphasis" in on and mixed and len(clean) >= 5 and c["layout"] not in ("vertical", "grid"):
+            if has("treat", "emphasis") and mixed and len(clean) >= 5 and c["layout"] not in ("vertical", "grid"):
                 c["emphasis"] = True
-            if "misregister" in on and verse_k % 3 == 1 and c["bg"] != "image":
+            if has("treat", "misregister") and verse_k % 3 == 1 and c["bg"] != "image":
                 c["texture"] = "misregister"
-            if "heartbeat" in on and any(w in text for w in HEART_WORDS):
+            if has("hold", "heartbeat") and any(w in text for w in HEART_WORDS):
                 c["hold"] = "heartbeat"
-            if nxt is not None and nxt["level"] == 3 and "fly" in on:
+            if nxt is not None and nxt["level"] == 3 and has("exit", "fly"):
                 c["exit"] = "fly"
-            elif "split" in on and any(w in text for w in BREAK_WORDS):
+            elif has("exit", "split") and any(w in text for w in BREAK_WORDS):
                 c["exit"] = "split"
         if kids and c["entrance"] in ("slam", "slash", "shake", "fall", "stamp"):
             c["motion"] = c["entrance"] = "bounce"
@@ -237,23 +247,23 @@ def assign_techniques(plan, profile):
 
         # 保持: 1.2秒以上止まる行にだけ、小さな動きを1つ。控えめに、全部の行には付けない
         if c["hold"] is None and dur >= 1.2:
-            if kids and "wave" in on and c["level"] <= 2 and i % 2 == 0:
+            if kids and has("hold", "wave") and c["level"] <= 2 and i % 2 == 0:
                 c["hold"] = "wave"
-            elif c["level"] == 1 and "breathe" in on and dur >= 1.5:
+            elif c["level"] == 1 and has("hold", "breathe") and dur >= 1.5:
                 c["hold"] = "breathe"
-            elif c["level"] == 2 and "jitter" in on and verse_k % 4 == 3:
+            elif c["level"] == 2 and has("hold", "jitter") and verse_k % 4 == 3:
                 c["hold"] = "jitter"
         # 間のある退場: 次の行までに 0.3 秒以上の空きがあり、行自体が 1 秒以上あるとき。
         # 空きが無いと次の行の入りとぶつかる
         gap = (nxt["start"] - c["end"]) if nxt is not None else 9.0
         if c["exit"] is None and dur >= 1.0 and gap >= 0.3:
             if c["level"] == 1 or kids:
-                if "drift" in on:
+                if has("exit", "drift"):
                     c["exit"] = "drift"
-            elif "fall" in on and (nxt is None or nxt["section"] != c["section"] or gap >= 0.8):
+            elif has("exit", "fall") and (nxt is None or nxt["section"] != c["section"] or gap >= 0.8):
                 c["exit"] = "fall"
         # 長い影: サビの単色背景に、版ズレと交互に
-        if (c["texture"] is None and "long_shadow" in on and c["level"] == 3
+        if (c["texture"] is None and has("treat", "long_shadow") and c["level"] == 3
                 and c["bg"] != "image" and dur >= 0.8 and hook_k % 2 == 1):
             c["texture"] = "long_shadow"
         c["koma"] = profile.get("koma", 0)

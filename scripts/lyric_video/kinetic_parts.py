@@ -18,8 +18,9 @@ direction の名前の検査（入り・構図・保持・退場・装飾・行�
     既存の treat 群（プランの texture・emphasis など。自動の割り当てが置く）には触れない）
 
 各部品の項目：
-  tags       向く気分。自動の割り当てを登録表に切り替えるとき enabled_techniques の条件から写す。今は空（推測で埋めない）
-  w          選ばれる重み。その切り替えまで使わない（1.0 のまま）
+  tags       向く気分（MOODS の鍵）。kinetic_fx.enabled_techniques がこの表を引く（曲の性格 → 気分 → 部品）。自動の割り当てが使う部品にだけ付けている（W4）
+  off        その気分が立っているとき自動の候補から外す（kids だけ）
+  w          選ばれる重み（自動の割り当てで重み付き抽選に使う。W4 で使う部品は重みを持つ。使わない部品は 1.0 のまま）
   since      出どころ。JIZURA は取り込み済みの MIT の字面ツール（THIRD_PARTY.md）。それ以外はこの組み立てで作ったもの
   status     候補 / 採用 / 見送り。見送りは自動の候補から外すだけで、コードも direction での名指しも残す
   direction  direction で名指しできるか。False は自動の割り当て専用（例：構図 grid、字の加工、下敷き、ワイプ）
@@ -29,7 +30,8 @@ direction の名前の検査（入り・構図・保持・退場・装飾・行�
 
 群の境目で注意すること：
   - 同じ名前が複数の群にある：fall（入り・退場）／drift（退場・カメラ）／rings（装飾・背景の模様）／duotone（背景の模様・効果）／soak（行の仕掛け・送りの仕掛け）。
-    自動の割り当て（kinetic_fx.enabled_techniques）は群を持たない平らな名前の集合なので、この名前は群を決められない。表から引く形に切り替えるときに「群:名前」へ
+    自動の割り当て（kinetic_fx.enabled_techniques）が返す名前は「群:名前」（W4 で切り替えた）。VERSE/QUIET/HOOK_MOTIONS・MEANING_RULES・kinetic_bg の PATTERNS_* も同じ。
+    プランの欄（motion・entrance・bgfx など）に置く値は名前だけ（kinetic_parts.bare で外す）。上の5つの同名は、群を付けた名前で解けている
   - erase は退場の動き（行の終わりの 8 フレームで右から消える）。入りではない。自動の割り当ては motion=erase・entrance=mask で置く
   - cam：単色の地の行では何も動かない（カメラは背景の絵に掛かる）。自動の割り当ては地が絵かどうかを見ずに置く。記録では「使った」に数えられる
   - bg（模様・二色化）・cam・wipe は、テーマ付きの曲の背景の道（単色＋紙の粒）を通らない。direction の曲では画に出ない
@@ -85,7 +87,7 @@ _LAYER_UNIT = "層"
 
 
 def _p(since=_OWN, *, direction=True, status="採用", note="", where="", entrance_alias=False):
-    return {"tags": (), "w": 1.0, "since": since, "status": status, "direction": direction, "note": note,
+    return {"tags": (), "off": (), "w": 1.0, "since": since, "status": status, "direction": direction, "note": note,
             "where": where, "entrance_alias": entrance_alias}
 
 
@@ -242,6 +244,80 @@ PARTS = {
         "backdrops": _p(note="背景の質感（texture）と下の帯の滲み（band）。単色の地の上に静止画の揺れを重ねる"),
     },
 }
+
+
+# ---------------------------------------------------------------------------
+# 気分（mood）と、自動の割り当てが引く表（tags・off）
+#
+# 自動の割り当て（kinetic_fx.enabled_techniques）は「曲の性格 → 気分の集合」だけを決め、気分から部品を引くのはこの表（tags）にする。
+# 名前は「群:名前」で持つ（fall＝入り/退場、drift＝退場/カメラ、rings＝装飾/背景、duotone＝背景/効果、soak＝行の仕掛け/送りの仕掛け のように、群をまたぐ同名があるため）。
+#   tags  その気分のどれかが立っていれば候補に入る（和集合）
+#   off   その気分が立っていれば候補から外す（kids だけが使う。幼児と親向けは攻撃的な部品を外す）
+# 気分の鍵（kinetic_fx.profile_moods が曲の性格から立てる）：
+#   repeat 繰り返しの多い歌詞（繰り返しの割合 0.08 以上）／kanji 漢字の多い歌詞（0.25 以上）／fast 速い（BPM 128 以上）／wa 和／pop ポップ（和でないとき）／
+#   slow ゆっくりまたは疎（BPM 100 未満、または 1 秒あたりの字数 2.5 未満）／quiet 囁きの区分がある／mid BPM 110 以上／mid_modern 和でなく BPM 110 以上／
+#   always 常に／kids 幼児と親向け
+# 床（どの気分も背景の賑やかな装飾を出さなかったときに wall と radial を足す）は表に載せられない（「ほかに何も無いとき」という条件なので）。kinetic_fx.enabled_techniques が持つ。
+
+MOODS = ("repeat", "kanji", "fast", "wa", "pop", "slow", "quiet", "mid", "mid_modern", "always", "kids")
+# 背景の賑やかな装飾（床の判定に使う。BUSY は kinetic_bg.BUSY_DECOR とは別の定義：kanji と rings を含み、sparkle を含まない）
+FLOOR_BUSY = ("decor:wall", "decor:tunnel", "decor:rings", "decor:tape", "decor:radial", "decor:kanji")
+FLOOR_ADD = ("decor:wall", "decor:radial")
+
+_AUTO_TAGS = {
+    ("decor", "wall"): ("repeat",), ("decor", "tunnel"): ("repeat",), ("decor", "kanji"): ("kanji",), ("decor", "tape"): ("fast",),
+    ("decor", "radial"): ("wa",), ("decor", "rings"): ("wa", "pop", "kids"), ("decor", "sparkle"): ("kids",),
+    ("treat", "emphasis"): ("kanji",), ("treat", "misregister"): ("wa",), ("treat", "grain"): ("slow", "quiet"),
+    ("treat", "long_shadow"): ("mid_modern",),
+    ("enter", "stamp"): ("wa",), ("enter", "neon"): ("pop",), ("enter", "scatter"): ("slow", "quiet", "kids"), ("enter", "bounce"): ("kids",),
+    ("exit", "split"): ("fast",), ("exit", "fly"): ("fast",), ("exit", "shatter"): ("fast",), ("exit", "fall"): ("mid",),
+    ("exit", "drift"): ("always",),
+    ("layout", "grid"): ("slow",),
+    ("hold", "heartbeat"): ("quiet", "kids"), ("hold", "breathe"): ("always",), ("hold", "jitter"): ("fast",), ("hold", "wave"): ("kids",),
+}
+# kids の気分が立っているとき、候補から外す部品（tags の kids より先に外す）
+_AUTO_OFF = {
+    "kids": (("decor", "tape"), ("exit", "split"), ("exit", "shatter"), ("enter", "stamp"), ("treat", "misregister"), ("treat", "grain"),
+             ("decor", "kanji"), ("enter", "neon"), ("decor", "wall"), ("decor", "tunnel"), ("decor", "radial"), ("hold", "jitter"),
+             ("exit", "fall"), ("treat", "long_shadow")),
+}
+for (_g, _n), _t in _AUTO_TAGS.items():
+    PARTS[_g][_n]["tags"] = _t
+for _mood, _lst in _AUTO_OFF.items():
+    for _g, _n in _lst:
+        PARTS[_g][_n]["off"] = PARTS[_g][_n]["off"] + (_mood,)
+
+
+def q(group, name):
+    """「群:名前」の文字列。登録されていない組は ValueError（綴りの間違いを、割り当ての中で黙って通さない）"""
+    if not is_registered(group, name):
+        raise ValueError(f"部品 '{group}:{name}' は登録表にありません")
+    return f"{group}:{name}"
+
+
+def split_q(qname):
+    """「群:名前」→ (群, 名前)。形が違う・登録されていないときは ValueError"""
+    if not isinstance(qname, str) or ":" not in qname:
+        raise ValueError(f"'{qname}' は「群:名前」の形ではありません")
+    g, n = qname.split(":", 1)
+    q(g, n)
+    return g, n
+
+
+def bare(qname):
+    """「群:名前」→ 名前（プランの欄に置く値。プランには群を付けない）"""
+    return split_q(qname)[1]
+
+
+def by_mood(moods):
+    """気分の集合に当たる部品（tags が交わるもの）の「群:名前」の集合"""
+    moods = set(moods)
+    return {f"{g}:{n}" for g in GROUPS for n, p in PARTS[g].items() if moods & set(p["tags"])}
+
+
+def off_by_mood(mood):
+    """その気分が立っているとき候補から外す部品の「群:名前」の集合"""
+    return {f"{g}:{n}" for g in GROUPS for n, p in PARTS[g].items() if mood in p["off"]}
 
 
 def _group(group):
@@ -553,6 +629,79 @@ def _assigned_literals(func):
     return found
 
 
+def _legacy_enabled_techniques(profile):
+    """【凍結した写し】表に切り替える前の enabled_techniques（if の列。平らな名前の集合を返す）。
+    表から引く新しい enabled_techniques が、すべての性格の組で「これと同じ集合」を返すことを verify が確かめる（W4 の P8）。
+    この関数は参照用の比べ元で、割り当てには使わない。条件を変えるときは、この写しを書き換えず、変えたことを記録に残して比べを外す"""
+    on = set()
+    if profile["repeat_ratio"] >= 0.08:
+        on |= {"wall", "tunnel"}
+    if profile["kanji_ratio"] >= 0.25:
+        on |= {"kanji", "emphasis"}
+    if profile["bpm"] >= 128:
+        on |= {"tape", "split", "fly", "shatter"}
+    if profile["wa"]:
+        on |= {"radial", "stamp", "misregister", "rings"}
+    elif profile["pop"]:
+        on |= {"neon", "rings"}
+    if profile["bpm"] < 100 or profile["density"] < 2.5:
+        on |= {"scatter", "grid", "grain"}
+    if profile["has_quiet"]:
+        on |= {"grain", "scatter", "heartbeat"}
+    if not on & {"wall", "tunnel", "rings", "tape", "radial", "kanji"}:
+        on |= {"wall", "radial"}
+    on |= {"breathe", "drift"}
+    if profile["bpm"] >= 128:
+        on |= {"jitter"}
+    if profile["bpm"] >= 110:
+        on |= {"fall"}
+    if not profile["wa"] and profile["bpm"] >= 110:
+        on |= {"long_shadow"}
+    if profile.get("kids"):
+        on -= {"tape", "split", "shatter", "stamp", "misregister", "grain", "kanji",
+               "neon", "wall", "tunnel", "radial", "jitter", "fall", "long_shadow"}
+        on |= {"rings", "scatter", "heartbeat", "sparkle", "bounce", "wave"}
+    return on
+
+
+# 平らな名前 → 群（同じ名前が群をまたぐものは、自動の割り当てが使う側）。凍結した写しの出力を「群:名前」に直すための対応
+_LEGACY_GROUP = {
+    "wall": "decor", "tunnel": "decor", "kanji": "decor", "tape": "decor", "radial": "decor", "rings": "decor", "sparkle": "decor",
+    "emphasis": "treat", "misregister": "treat", "grain": "treat", "long_shadow": "treat",
+    "stamp": "enter", "neon": "enter", "scatter": "enter", "bounce": "enter",
+    "split": "exit", "fly": "exit", "shatter": "exit", "fall": "exit", "drift": "exit",
+    "grid": "layout", "heartbeat": "hold", "breathe": "hold", "jitter": "hold", "wave": "hold",
+}
+
+
+def check_enabled_equivalence():
+    """kinetic_fx.enabled_techniques（表から引く）が、凍結した if の列（_legacy_enabled_techniques）と、性格のあらゆる組で同じ集合を返すか。
+    閾値の両側（0.08 の前後、0.25 の前後、BPM 100・110・128 の前後、字数密度 2.5 の前後）を含む格子で、全部の組を比べる。食い違いの文の一覧と、比べた組の数を返す"""
+    import itertools
+
+    import kinetic_fx
+
+    bad = []
+    n = 0
+    grid = (
+        (0.0, 0.079, 0.08, 0.2),            # repeat_ratio
+        (0.0, 0.249, 0.25, 0.3),            # kanji_ratio
+        (90.0, 99.9, 100.0, 109.9, 110.0, 127.9, 128.0, 140.0),   # bpm
+        (1.0, 2.49, 2.5, 3.0),              # density
+        (False, True), (False, True), (False, True), (False, True),   # wa, pop, has_quiet, kids
+    )
+    for rr, kr, bpm, dens, wa, pop, hq, kids in itertools.product(*grid):
+        prof = {"repeat_ratio": rr, "kanji_ratio": kr, "bpm": bpm, "density": dens, "wa": wa, "pop": pop, "has_quiet": hq, "kids": kids}
+        old = {f"{_LEGACY_GROUP[x]}:{x}" for x in _legacy_enabled_techniques(prof)}
+        new = kinetic_fx.enabled_techniques(prof)
+        n += 1
+        if old != new:
+            bad.append(f"{prof}: 凍結した if の列にだけ {sorted(old - new)} / 表から引いた側にだけ {sorted(new - old)}")
+            if len(bad) >= 5:
+                break
+    return bad, n
+
+
 def verify():
     """登録表と、各部品の実体（別の場所にある名前の表・メソッド）を突き合わせる。食い違いの文の一覧を返す（空なら一致）。
     表→実体（表の名前が実体にあるか）と、実体→表（実体・自動の割り当てが使う名前が表にあるか）の両方を見る"""
@@ -689,19 +838,30 @@ def verify():
             if f'"{n}"' not in src:
                 bad.append(f'{group} \'{n}\' の綴り "{n}" が kinetic.py に出てきません（描画・組み立ての側に実体が無い）')
     # 実体 → 表（自動の割り当て・定数が使う名前が、表に無いまま通らないようにする）
-    in_table("kinetic.VERSE_MOTIONS・QUIET_MOTIONS・HOOK_MOTIONS", [n for n in kinetic.VERSE_MOTIONS + kinetic.QUIET_MOTIONS + kinetic.HOOK_MOTIONS if n not in entrance_names()], "enter")
-    in_table("kinetic.MEANING_RULES の動き", [m for _w, m in kinetic.MEANING_RULES if m not in entrance_names()], "enter")
+    def in_table_q(label, qnames, groups):
+        """「群:名前」の形の名前が、表に登録されていて、期待する群のものか（形が違う・未登録・別の群は食い違い）"""
+        for qn in qnames:
+            try:
+                g_, n_ = split_q(qn)
+            except ValueError as e:
+                bad.append(f"{label}: {e}")
+                continue
+            if g_ not in groups:
+                bad.append(f"{label}: '{qn}' は {'・'.join(groups)} 群の名前のはずです")
+
+    in_table_q("kinetic.VERSE_MOTIONS・QUIET_MOTIONS・HOOK_MOTIONS", kinetic.VERSE_MOTIONS + kinetic.QUIET_MOTIONS + kinetic.HOOK_MOTIONS, ("enter",))
+    in_table_q("kinetic.MEANING_RULES の動き", [m for _w, m in kinetic.MEANING_RULES], ("enter", "exit"))      # erase は退場の動き（exit 群）
     in_table("kinetic.INTERLUDE_BAR_EFFECTS", kinetic.INTERLUDE_BAR_EFFECTS, "fx")
     in_table("kinetic.INTERLUDE_CAMERAS", kinetic.INTERLUDE_CAMERAS, "cam")
-    in_table("kinetic_bg の PATTERNS_*", set(kinetic_bg.PATTERNS_WA) | set(kinetic_bg.PATTERNS_POP) | set(kinetic_bg.PATTERNS_DEFAULT), "bg")
+    in_table_q("kinetic_bg の PATTERNS_*", set(kinetic_bg.PATTERNS_WA) | set(kinetic_bg.PATTERNS_POP) | set(kinetic_bg.PATTERNS_DEFAULT) | set(kinetic_bg.PATTERNS_KIDS), ("bg",))
     flat = set()
     for prof in itertools.product((0.0, 0.2), (0.0, 0.3), (90.0, 105.0, 120.0, 140.0), (False, True), (False, True),
                                   (1.0, 3.0), (False, True), (False, True)):
         flat |= kinetic_fx.enabled_techniques({"repeat_ratio": prof[0], "kanji_ratio": prof[1], "bpm": prof[2], "wa": prof[3],
                                                "pop": prof[4], "density": prof[5], "has_quiet": prof[6], "kids": prof[7]})
-    unknown = sorted(n for n in flat if not any(is_registered(g, n) for g in GROUPS) and n not in entrance_names())
-    if unknown:
-        bad.append(f"kinetic_fx.enabled_techniques が返す名前が表のどの群にもありません: {unknown}")
+    in_table_q("kinetic_fx.enabled_techniques が返す名前", flat, GROUPS)
+    eq_bad, _n = check_enabled_equivalence()
+    bad.extend("enabled_techniques（表から引く）が凍結した if の列と違います: " + b_ for b_ in eq_bad)
     assigned = set()
     for func in (kinetic_fx.assign_techniques, kinetic.build_plan, kinetic_bg.assign_backgrounds):
         assigned |= _assigned_literals(func)
