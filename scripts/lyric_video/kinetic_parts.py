@@ -874,6 +874,35 @@ def verify():
         flat |= kinetic_fx.enabled_techniques({"repeat_ratio": prof[0], "kanji_ratio": prof[1], "bpm": prof[2], "wa": prof[3],
                                                "pop": prof[4], "density": prof[5], "has_quiet": prof[6], "kids": prof[7]})
     in_table_q("kinetic_fx.enabled_techniques が返す名前", flat, GROUPS)
+    # 自動の割り当て（kinetic_auto）：除いた部品は登録されていて理由がある／候補の数／1カットの上限／同じ行の続きの境目
+    import kinetic_auto
+
+    for (g_, n_), why in kinetic_auto.excluded().items():
+        if not is_registered(g_, n_):
+            bad.append(f"kinetic_auto が除いた部品 {g_}:{n_} が登録表にありません")
+        if not why:
+            bad.append(f"kinetic_auto が除いた部品 {g_}:{n_} に理由がありません")
+    on_all = by_mood({"always"})
+    for g_ in ("design", "treat_design", "trans"):
+        if not kinetic_auto.candidates(on_all, g_):
+            bad.append(f"自動の候補が空です: {g_}")
+    ok_c = {"layout": "center", "layout_design": None, "texture": None, "treat": [{"name": "edge/single"}], "trans": "push"}
+    if kinetic_auto.check_limits(ok_c):
+        bad.append(f"1カットの上限: 通るはずの行が止まりました {kinetic_auto.check_limits(ok_c)}")
+    for label, c_ in (("同じ原理2つ", {"layout": "center", "treat": [{"name": "edge/single"}, {"name": "edge/double"}]}),
+                      ("3つ", {"layout": "center", "treat": [{"name": "edge/single"}, {"name": "fill/stripes"}, {"name": "mark/box"}]}),
+                      ("texture＋2つ", {"layout": "center", "texture": "grain", "treat": [{"name": "edge/single"}, {"name": "fill/stripes"}]}),
+                      ("長い影が重なる", {"layout": "center", "texture": "long_shadow", "treat": [{"name": "shadow/hard"}]}),
+                      ("意匠なのに原理でない", {"layout": "center", "layout_design": "fuda"})):
+        if not kinetic_auto.check_limits(c_):
+            bad.append(f"1カットの上限: 超えているはずの行が通りました（{label}）")
+    prev_ = {"index": 1, "start": 0.0, "end": 2.0, "stack_group": 0}
+    for label, cur_, item_ in (("page", {"index": 2, "page_group": 0}, None), ("stack", {"index": 2, "stack_group": 0}, None),
+                               ("align_to_prev", {"index": 2, "align_to_prev": True}, None), ("keep_rows", {"index": 2}, {"keep_rows": True})):
+        if not kinetic.same_line_send(prev_, cur_, item_):
+            bad.append(f"同じ行の続き（{label}）の境目が、つなぎを掛けられる境目になっています")
+    if kinetic.same_line_send(prev_, {"index": 2, "stack_group": 1}, None) or kinetic.same_line_send(prev_, {"index": 2}, None):
+        bad.append("別の行の境目（stack の群が違う・送りなし）が、同じ行の続きと判定されています")
     eq_bad, _n = check_enabled_equivalence()
     bad.extend("enabled_techniques（表から引く）が凍結した if の列と違います: " + b_ for b_ in eq_bad)
     assigned = set()
