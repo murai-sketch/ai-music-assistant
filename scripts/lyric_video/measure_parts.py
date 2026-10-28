@@ -25,6 +25,8 @@
 つなぎは背景の道に依存しないので、テーマ付きの曲（direction のある曲）なら測れる。direction の無い曲には掛からない（つなぎは direction で名指しした行だけ）ので「測れない」と理由を出す。
 構図の原理（layout 群の plate・cell・zone・big_char・strew・path・page と、design 群の「原理/意匠」）は direction のあるテーマ付きの曲だけで測る：行を center にした画（なし）と、原理と意匠を付けた画（あり）を比べる
 （原理だけを指すときは意匠の先頭の1つ。縦組みの意匠は、本番と同じ道 kinetic.arrange_vertical で段と大きさを決めてから描く）。その曲の safe_area などの検査が止める行は「測れない」と理由を出す。
+字の加工の意匠（treat_design 群の「原理/意匠」）は、テーマ付きの曲で測る：行を加工なしにした画（なし）と、行の項目 treat に意匠を付けた画（あり）を比べる
+（字を指す意匠は 2 字目に付ける。縦組み・karaoke・構図の原理の行、mark・warp は center・left・right・diagonal 以外の行は測れない行として外す。fill/kasure は字 96px 以上の行だけ）。
 背景カメラ・背景の模様は背景画像に掛かるので、<背景画像> には模様のある画像を渡す（なめらかな画像だと差が小さく出る）。"""
 import argparse
 import contextlib
@@ -43,6 +45,7 @@ import kinetic
 import kinetic_fx
 import kinetic_layout
 import kinetic_parts
+import kinetic_treat
 from styles import DEFAULT_STYLE, get_style
 
 LEGACY = ("fall", "drift", "breathe", "wave", "jitter", "long_shadow")
@@ -55,7 +58,7 @@ FIELD = {"enter": ("entrance", "cut"), "hold": ("hold", None), "exit": ("exit", 
 # ワイプの「なし」は別の種類にする（全行が値を持つので None にできない）
 WIPE_OTHER = {"straight": "circle", "circle": "straight", "torn": "straight"}
 # 仮付けに追加の指定が要る（テーマ・単語時刻・carry の指定など）ので測れない部品
-NEEDS_EXTRA = {("enter", "karaoke"), ("hold", "carry"), ("treat", "bouten"), ("treat", "read_ink")}
+NEEDS_EXTRA = {("enter", "karaoke"), ("hold", "carry"), ("treat", "bouten"), ("treat", "read_ink"), ("treat_design", "mark/bouten")}
 # 値の指定（向き・秒・group の範囲など）が要る群。この道具では測れない
 NEEDS_VALUE_GROUPS = ("item", "page", "layer", "points")
 # 行の項目ではなく、境目に掛かる群（measure_trans で測る）
@@ -158,6 +161,13 @@ class Meter:
                 cut.pop("layout_design", None)
                 cut.pop("vertical_typeset", None)
             return cut
+        if group == "treat_design":
+            if on:
+                d = kinetic_treat.load_design(*kinetic_treat.split_name(name))
+                cut["treat"] = [{"name": name, "at": 2} if d["scope"] == "at" else {"name": name}]
+            else:
+                cut.pop("treat", None)
+            return cut
         if group == "treat":
             if name in ("grain", "misregister", "long_shadow"):
                 cut["texture"] = name if on else None
@@ -200,6 +210,8 @@ class Meter:
         kinetic.arrange_vertical(plan, direction, theme, look.voice_defaults(direction, theme))
 
     def uses(self, group, name, cut):
+        if group == "treat_design":
+            return any(e["name"] == name for e in cut.get("treat") or [])
         if group == "design":
             return f"{cut.get('layout')}/{cut.get('layout_design')}" == name
         if group == "layout" and name in kinetic_layout.PRINCIPLES:
@@ -261,6 +273,18 @@ class Meter:
             return False, "縦組みの行（段が縦用に組んである）"
         if c.get("entrance") == "karaoke":
             return False, "karaoke の行"
+        if group == "treat_design":
+            p_, n_ = kinetic_treat.split_name(name)
+            if c.get("layout") in kinetic_layout.PRINCIPLES:
+                return False, "構図の原理の行"
+            if p_ in ("mark", "warp") and c.get("layout") not in ("center", "left", "right", "diagonal"):
+                return False, "構図が center・left・right・diagonal の行ではない"
+            if c.get("treat"):
+                return False, "字の加工を既に掛けている行"
+            if name == "fill/kasure" and len(c.get("text", "")) > 4:
+                return False, "字が 96px 以上にならない長さの行（kasure は 96px 以上だけ）"
+            if c.get("read_ink") and p_ == "fill":
+                return False, "ink を掛けている行"
         if group == "cam" or (group == "bg" and name == "duotone"):
             # 背景カメラ・二色化は背景の画像に掛かる。背景が写真の行で測る（単色の行では見えない）
             if c["bg"] != "image":
@@ -317,6 +341,8 @@ class Meter:
             return "skip", f"{label}: 測れない（間奏の効果。間奏の区間で測る必要がある）"
         if self.themed and group in BACKGROUND_GROUPS:
             return "skip", f"{label}: 測れない（テーマ付きの曲の背景は単色で、{group} は画に出ない）"
+        if group == "treat_design" and not self.themed:
+            return "skip", f"{label}: 測れない（テーマの無い道には掛からない。字の加工はテーマ付きの direction の行の項目 treat で名指ししたときだけ）"
         if group in ("layout", "design") and (group == "design" or name in kinetic_layout.PRINCIPLES):
             if (self.rt or {}).get("direction_data") is None:
                 return "skip", f"{label}: 測れない（direction の無い曲には出ない。構図の原理は direction の行の項目 layout で名指ししたときだけ）"

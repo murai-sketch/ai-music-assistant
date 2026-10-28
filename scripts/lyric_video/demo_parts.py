@@ -27,6 +27,8 @@ demo_parts.py
   python3 demo_parts.py T1F-M         # 同じ2本の点滅の測定用（境目24か所×前後×暗い地・白地。人に見せない）。置き場は _work/_demo_T33/_test_再生しない/T1F/。境目ごとに --strict-g12 と同じ評価をして表で出す
   python3 demo_parts.py T2            # 構図の原理7つ（板・格子・区画・巨大な字・散らし・道・版面）× 意匠 × 暗い地・白地。原理ごとに1本（意匠を行ごとに順に見せる）と、同じ文・同じ時刻の center を左に並べた等倍版。
                                       # あわせて、格子の意匠×升目送り（つなぎ）と、境目の小さな空き（前の行の面を延ばす）の各1本。置き場は _work/_demo_T33/T2/。値と記号の対応は T2/_対応表_見せない.md
+  python3 demo_parts.py T3            # 字の加工の原理5つ（縁・影・塗り・印・変形）× 代表の意匠3つ × 暗い地・白地。原理ごとに1本（意匠を行ごとに順に見せる）と、同じ文・同じ時刻の「掛けない」を左に並べた等倍版。
+                                      # あわせて、2つ重ねた版（F）と、明朝に塗りの模様を掛けた版（G。白地だけ）。置き場は _work/_demo_T33/T3/。値と記号の対応は T3/_対応表_見せない.md
   python3 demo_parts.py D1 --stills   # 静止画一覧も作る
 
 出力は _work/_demo_T33/<名前>/（Git に入らない）。--out で変える。
@@ -47,6 +49,7 @@ import kinetic
 import kinetic_layout
 import kinetic_points
 import kinetic_trans
+import kinetic_treat
 import make_lyric_video
 import align
 import beats as beats_mod
@@ -900,9 +903,105 @@ def t2(out_dir=None, stills=False):
     return made
 
 
+# --- 字の加工（kinetic_treat）のデモ。汎用の文だけ（S1・S2・S6。足さない）。1本の動画に、1つの原理の代表の意匠3つを行ごとに順に見せる。記号だけを見せ、対応は _対応表_見せない.md ---
+# 「使ったときの見え方を見てもらう材料」であって、部品を選別する試験ではない（判定はユーザーが決める）。同じ文・同じ書体・同じ時刻で「掛けない」を左に並べた等倍版（差が見えない加工は、ここで落ちる）。
+# 白地は ink-white の配色（demo-white＝ink-white と同じ配色・demo-dark と同じ書体の役。ink-white には角ゴ W9 の役が無く、袋文字・縞などが成り立つ線幅 12px 以上の書体が要るため）。
+# G だけは明朝（ink-white の quiet）に塗りの模様を掛けて、なぜ「線幅 12px 以上」の条件を付けたかを見てもらう
+
+T3_ROW_SEC = 2.4
+T3_LOOKS = {"暗い地": ("demo-dark", "heavy"), "白地": ("demo-white", "heavy")}
+T3_SERIES = {"A": ("edge", ["edge/double", "edge/offset", "edge/hollow"]),
+             "B": ("shadow", ["shadow/long", "shadow/extrude", "shadow/soft"]),
+             "C": ("fill", ["fill/stripes", "fill/grad_sweep", "fill/split"]),
+             "D": ("mark", ["mark/marker", "mark/reverse", "mark/box"]),
+             "E": ("warp", ["warp/wide", "warp/size_wave", "warp/drop_cap"]),
+             "F": ("2つ重ね", [["edge/double", "mark/underline"], ["fill/grad_sweep", "shadow/hard"], ["warp/tall", "edge/offset"]])}
+T3_G = ("G", "明朝に塗りの模様", ["fill/stripes", "fill/dots", "fill/hatch"])
+
+
+def _t3_probe(case, treats, text_names, look_name, role, out_dir):
+    """意匠を、文を順に替えて試し、描ける最初の文を返す（書き出さずに、登録の検査と描画器の組み立てまで通す）。戻り値 (文の名前 か None, 止まった理由の一覧)"""
+    stops = []
+    for nm, txt in T2_TEXTS:
+        if text_names and nm not in text_names:
+            continue
+        lines = [(txt, 0.5, 0.5 + T3_ROW_SEC, 0.5 + T3_ROW_SEC - 0.1)]
+        item = {"role": role, "entrance": "cut", "tail": 60, "layout": "center", "treat": list(treats)}
+        saved = kinetic.render_kinetic
+        kinetic.render_kinetic = lambda *a, **k: Path("/dev/null")       # 検査と組み立てだけ。書き出さない
+        try:
+            make_case(case, lines, lines[0][2] + 1.0, {"look": look_name, "lines": {"1": item}}, out_dir=out_dir, root=out_dir, work_name=case)
+            return nm, stops
+        except SystemExit:
+            stops.append(nm)
+        finally:
+            kinetic.render_kinetic = saved
+    return None, stops
+
+
+def _t3_series(sym, label, designs, look_tag, look_name, role, out_dir, table, order_shift=0):
+    """記号 sym の1本（と、同じ文・同じ時刻の「掛けない」を並べた版）。designs の各要素は意匠名か、重ねる意匠名の配列。文は意匠ごとに描ける最初のものを固定する"""
+    picked = []
+    for i, dsg in enumerate(designs):
+        treats = [dsg] if isinstance(dsg, str) else list(dsg)
+        order = [T2_TEXTS[(i + k + order_shift) % len(T2_TEXTS)][0] for k in range(len(T2_TEXTS))]
+        chosen, stops = None, []
+        for nm in order:
+            got, st = _t3_probe(f"T3probe_{sym}{i}_{look_tag}", treats, [nm], look_name, role, out_dir / "_probe")
+            if got:
+                chosen = got
+                break
+            stops += st
+        picked.append((treats, chosen, stops))
+    usable = [(t, nm) for t, nm, _s in picked if nm]
+    for t, nm, st in picked:
+        if not nm:
+            table.append(f"| T3_{sym}_{look_tag} | 作れなかった（{' + '.join(t)}。S1・S2・S6 のどれも止まった） | | |")
+    if not usable:
+        return []
+    txt = dict(T2_TEXTS)
+    lines = []
+    for i, (_t, nm) in enumerate(usable):
+        t0 = 0.5 + i * T3_ROW_SEC
+        lines.append((txt[nm], t0, t0 + T3_ROW_SEC, t0 + T3_ROW_SEC - 0.1))
+    base = {"role": role, "entrance": "cut", "tail": 60, "layout": "center"}
+    dir_new = {"look": look_name, "lines": {str(i + 1): dict(base, treat=list(t)) for i, (t, _n) in enumerate(usable)}}
+    dir_old = {"look": look_name, "lines": {f"1-{len(usable)}": dict(base)}}
+    dur = lines[-1][2] + 1.0
+    case = f"T3_{sym}_{look_tag}"
+    new = make_case(case, lines, dur, dir_new, out_dir=out_dir, root=out_dir, work_name=case)
+    old = make_case(case + "_なし", lines, dur, dir_old, out_dir=out_dir / "_なし", root=out_dir, work_name=case + "_なし")
+    side = out_dir / f"T3_{sym}_{look_tag}_並べ.mp4"
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(old), "-i", str(new), "-filter_complex", "[0:v][1:v]hstack=inputs=2[v]",
+                    "-map", "[v]", "-map", "1:a?", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20", "-c:a", "aac", str(side)], check=True)
+    for i, (t, nm) in enumerate(usable):
+        table.append(f"| {case} | 行{i + 1}（{0.5 + i * T3_ROW_SEC:.1f}秒〜） | {' + '.join(t)} | {nm} |")
+    return [new, side]
+
+
+def t3(out_dir=None, stills=False):
+    """字の加工の原理5つのデモ。原理ごとに記号（A〜E）、2つ重ねは F、明朝に塗りの模様は G（白地だけ）。暗い地・白地。置き場 _work/_demo_T33/T3/"""
+    out_dir = Path(out_dir or (DEMO_DIR / "T3"))
+    out_dir.mkdir(parents=True, exist_ok=True)
+    made, table = [], []
+    for look_tag, (look_name, role) in T3_LOOKS.items():
+        for sym, (_pr, designs) in T3_SERIES.items():
+            made += _t3_series(sym, _pr, designs, look_tag, look_name, role, out_dir, table)
+    sym, label, designs = T3_G
+    made += _t3_series(sym, label, designs, "白地", "ink-white", "quiet", out_dir, table)
+    (out_dir / "_対応表_見せない.md").write_text(
+        "# T3 の対応表（ユーザーには見せない）\n\n字の加工の原理ごとに記号（A〜E）。1本の動画に、代表の意匠3つを行ごとに順に見せる。"
+        "「_並べ」は、左が同じ文・同じ時刻の「掛けない」（center）、右が加工あり（等倍。2160×1920）。F は2つ重ねた3行、G は明朝（白地・ink-white の quiet）に塗りの模様を掛けた3行（白地だけ）。\n\n"
+        "原理の記号：" + "、".join(f"{k}＝{v[0]}" for k, v in T3_SERIES.items()) + f"、{T3_G[0]}＝{T3_G[1]}\n\n"
+        "地：暗い地＝demo-dark の heavy（角ゴ W9）、白地＝demo-white の heavy（配色は ink-white と同じ・書体の役は demo-dark と同じ。ink-white には角ゴ W9 の役が無い）。G だけ ink-white の quiet（明朝）。\n\n"
+        "文は S1・S2・S6 のうち、その意匠で描ける最初のもの（止まった文があれば表に残す）。\n\n"
+        "| ファイル | 行 | 意匠 | 文 |\n|---|---|---|---|\n" + "\n".join(table) + "\n", encoding="utf-8")
+    return made
+
+
 def main():
     ap = argparse.ArgumentParser(description="部品のデモ動画を作る（本番と同じ描画の経路）")
-    ap.add_argument("demo", choices=["D1", "D2", "D1o", "D2o", "D3", "D3R", "D4", "D5", "D6", "D6-N", "D6-P", "C1", "C2", "K1", "K2", "K3", "T1", "T1F", "T1F-M", "T2"])
+    ap.add_argument("demo", choices=["D1", "D2", "D1o", "D2o", "D3", "D3R", "D4", "D5", "D6", "D6-N", "D6-P", "C1", "C2", "K1", "K2", "K3", "T1", "T1F", "T1F-M", "T2", "T3"])
     ap.add_argument("--out", help="出力先（既定: _work/_demo_T33/<名前>/。D6-N・D6-P は _work/_demo_T33/_test_再生しない/<名前>/）")
     ap.add_argument("--stills", action="store_true", help="静止画一覧も作る")
     ap.add_argument("--no-trans-check", action="store_true",
@@ -920,7 +1019,7 @@ def main():
     if args.no_trans_check:
         kinetic.TRANS_FLICKER_CHECK = False
     for p in {"D1": d1, "D2": d2, "D1o": d1o, "D2o": d2o, "D3": d3, "D3R": d3r, "D4": d4, "D5": d5, "D6": d6,
-              "D6-N": d6n, "D6-P": d6p, "C1": c1, "C2": c2, "K1": k1, "K2": k2, "K3": k3, "T1": t1, "T1F": t1f, "T1F-M": t1fm, "T2": t2}[args.demo](args.out, args.stills):
+              "D6-N": d6n, "D6-P": d6p, "C1": c1, "C2": c2, "K1": k1, "K2": k2, "K3": k3, "T1": t1, "T1F": t1f, "T1F-M": t1fm, "T2": t2, "T3": t3}[args.demo](args.out, args.stills):
         print(f"[DEMO] {p}")
 
 
