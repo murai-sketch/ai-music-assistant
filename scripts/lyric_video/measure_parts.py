@@ -44,6 +44,7 @@ import numpy as np
 import kinetic
 import kinetic_fx
 import kinetic_layout
+import kinetic_motion
 import kinetic_parts
 import kinetic_treat
 from styles import DEFAULT_STYLE, get_style
@@ -247,14 +248,25 @@ class Meter:
         if group == "exit" and name == "erase":
             # 行の終わりの 8 フレームで右から消える
             return [("消え始め", cut["end"] - 7.5 / kinetic.FPS), ("消えの半ば", cut["end"] - 4 / kinetic.FPS), ("終わり", cut["end"] - 0.02)]
+        if group == "exit" and kinetic_motion.is_motion("exit", name):
+            # W6 の退場：退場の進み p＝0.25・0.5・0.75・0.95（行の終わりから退場の長さだけ遡る）
+            lx = kinetic_motion.phase_len("exit", name, dur)
+            return [(f"退場 p={q:g}", cut["end"] - lx * (1 - q)) for q in (0.25, 0.5, 0.75, 0.95)]
         if group == "exit":
             out = max(min(dur * 0.3, 0.55), 0.14)
             return [("退場の直前", cut["end"] - out - 0.05), ("退場の半ば", cut["end"] - out / 2), ("終わり", cut["end"] - 0.02)]
+        if group == "hold" and kinetic_motion.is_motion("hold", name):
+            # W6 の保持：量が立ち上がった後の、拍・乱数で出る動きを拾うため、行の中ほどから 0.1 秒おきに 10 点（まれにしか出ない動きがある）
+            t0 = cut["start"] + min(dur * 0.4, 1.0)
+            return [(f"保持 +{k * 0.1:.1f}秒", t0 + k * 0.1) for k in range(10)]
         if group == "hold":
             return [("入りの直後", cut["start"] + 0.1), ("止まっている間", cut["start"] + dur * 0.5)]
         if group == "wipe":
             # 背景が替わる行の頭の 5 フレームがワイプ。p=0.4 と 0.8
             return [("ワイプの途中", cut["start"] + 2 / kinetic.FPS), ("ワイプの終わり近く", cut["start"] + 4 / kinetic.FPS)]
+        if group == "enter" and kinetic_motion.is_motion("enter", name):
+            e = kinetic_motion.phase_len("enter", name, dur, len("".join(cut["rows"])))
+            return [(f"入り p={q:g}", cut["start"] + e * q) for q in (0.25, 0.5, 0.75)] + [("止まっている間", cut["start"] + dur * 0.5)]
         if group == "enter":
             e = kinetic.ENTRANCE_FRAMES.get(name, 6) / kinetic.FPS
             return [("入りの途中", cut["start"] + max(e * 0.5, 0.02)), ("止まっている間", cut["start"] + dur * 0.5)]
@@ -265,6 +277,8 @@ class Meter:
         if c.get("hidden"):
             return False, "字幕に出さない行"
         need = 1.5 if group in ("exit", "hold") else 1.0
+        if group in ("enter", "hold", "exit") and kinetic_motion.is_motion(group, name):
+            need = max(need, kinetic_motion.min_cut_sec(group, name) + (1.0 if group == "enter" else 0.0))     # W6：意匠の min_cut（入りは、入りの後の止まっている点も測るので 1 秒足す）
         if c["end"] - c["start"] < need:
             return False, f"行の長さが {need} 秒未満"
         if (c.get("vertical_typeset") or c.get("layout") == "vertical") and group not in ("layout", "design"):

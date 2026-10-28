@@ -1,0 +1,21 @@
+{
+ "principle": "scheduled",
+ "name": "blink_creep",
+ "label": "瞬きの間に",
+ "note": "画面が瞬くたびに、字が少しずつ寄ってくる",
+ "phase": "enter",
+ "dur": {
+  "k": 0.5,
+  "min": 0.6,
+  "max": 1.3
+ },
+ "min_cut": 1.0,
+ "params": {
+  "mode": "blink_creep",
+  "dist_min": 0.9,
+  "dist_span": 1.1
+ },
+ "blank": "any",
+ "fast": true,
+ "judge": "フレームごとに出る・消える・明るさが飛ぶ動き。点滅の規則（1秒に3回以上の 0.10 以上の変化を出さない）に近いので、書き出したあとの点滅の検査（measure_flicker）で確かめる。自動の割り当てには入れない"
+}

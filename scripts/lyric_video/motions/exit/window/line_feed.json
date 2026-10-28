@@ -1,0 +1,16 @@
+{
+ "principle": "window",
+ "name": "line_feed",
+ "label": "改行送り",
+ "note": "行が3段で上へ送られ、窓から抜ける",
+ "phase": "exit",
+ "dur": {
+  "k": 0.35,
+  "min": 0.4,
+  "max": 0.8
+ },
+ "params": {
+  "mode": "feed",
+  "steps": 3.0
+ }
+}

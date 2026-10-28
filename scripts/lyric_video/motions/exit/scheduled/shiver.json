@@ -1,0 +1,19 @@
+{
+ "principle": "scheduled",
+ "name": "shiver",
+ "label": "震えて消える",
+ "note": "震えが大きくなり、字がフレームの合間に消える",
+ "phase": "exit",
+ "dur": {
+  "k": 0.35,
+  "min": 0.35,
+  "max": 0.8
+ },
+ "params": {
+  "mode": "shiver",
+  "tremor_em": 0.13,
+  "drop_start": 0.3
+ },
+ "fast": true,
+ "judge": "フレームごとに出る・消える・明るさが飛ぶ動き。点滅の規則（1秒に3回以上の 0.10 以上の変化を出さない）に近いので、書き出したあとの点滅の検査（measure_flicker）で確かめる。自動の割り当てには入れない"
+}

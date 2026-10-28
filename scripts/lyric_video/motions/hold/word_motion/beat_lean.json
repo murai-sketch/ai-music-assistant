@@ -1,0 +1,11 @@
+{
+ "principle": "word_motion",
+ "name": "beat_lean",
+ "label": "拍で傾く",
+ "note": "拍ごとに語が前後交互に傾き、バネで直る",
+ "phase": "hold",
+ "params": {
+  "mode": "lean",
+  "amp": 1.0
+ }
+}

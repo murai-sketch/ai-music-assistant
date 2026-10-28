@@ -1,0 +1,11 @@
+{
+ "principle": "glyph_pick",
+ "name": "key_pulse",
+ "label": "一字の鼓動",
+ "note": "鍵の字だけが（拍があれば拍で）脈打つ",
+ "phase": "hold",
+ "params": {
+  "mode": "key_pulse",
+  "amp": 1.0
+ }
+}

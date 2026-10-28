@@ -1,0 +1,15 @@
+{
+ "principle": "word_leave",
+ "name": "word_blink",
+ "label": "一語ずつ消灯",
+ "note": "語が1つずつ、差し色で一打してから消える",
+ "phase": "exit",
+ "dur": {
+  "k": 0.35,
+  "min": 0.3,
+  "max": 0.8
+ },
+ "params": {
+  "mode": "blink"
+ }
+}

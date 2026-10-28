@@ -1,0 +1,18 @@
+{
+ "principle": "item_glitch",
+ "name": "mirror_snap",
+ "label": "鏡文字",
+ "note": "鏡文字で現れ、震えて、正しい向きへ反転して定まる",
+ "phase": "enter",
+ "dur": {
+  "k": 0.45,
+  "min": 0.5,
+  "max": 1.1
+ },
+ "min_cut": 0.8,
+ "params": {
+  "mode": "mirror_snap"
+ },
+ "fast": true,
+ "judge": "フレームごとに出る・消える・明るさが飛ぶ動き。点滅の規則（1秒に3回以上の 0.10 以上の変化を出さない）に近いので、書き出したあとの点滅の検査（measure_flicker）で確かめる。自動の割り当てには入れない"
+}

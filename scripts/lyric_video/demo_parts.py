@@ -29,6 +29,8 @@ demo_parts.py
                                       # あわせて、格子の意匠×升目送り（つなぎ）と、境目の小さな空き（前の行の面を延ばす）の各1本。置き場は _work/_demo_T33/T2/。値と記号の対応は T2/_対応表_見せない.md
   python3 demo_parts.py T3            # 字の加工の原理5つ（縁・影・塗り・印・変形）× 代表の意匠3つ × 暗い地・白地。原理ごとに1本（意匠を行ごとに順に見せる）と、同じ文・同じ時刻の「掛けない」を左に並べた等倍版。
                                       # あわせて、2つ重ねた版（F）と、明朝に塗りの模様を掛けた版（G。白地だけ）。置き場は _work/_demo_T33/T3/。値と記号の対応は T3/_対応表_見せない.md
+  python3 demo_parts.py T5            # 入り・保持・退場の増補（W6）62 件。記号（A〜M）ごとに5件（M は4件）を行ごとに順に見せる1本と、同じ文・同じ時刻の「掛けない」を左に並べた等倍版。暗い地・白地。
+                                      # 置き場は _work/_demo_T33/T5/。値と記号の対応は T5/_対応表_見せない.md。--measure で 62 件が画に出ているかの測定（T5/_測定_見せない.md）だけを行う
   python3 demo_parts.py D1 --stills   # 静止画一覧も作る
 
 出力は _work/_demo_T33/<名前>/（Git に入らない）。--out で変える。
@@ -47,6 +49,7 @@ from PIL import Image
 
 import kinetic
 import kinetic_layout
+import kinetic_motion
 import kinetic_points
 import kinetic_trans
 import kinetic_treat
@@ -999,9 +1002,150 @@ def t3(out_dir=None, stills=False):
     return made
 
 
+# --- 入り・保持・退場の増補（kinetic_motion。W6）のデモ。T1〜T3 と同じ作り：記号だけを見せ、対応は _対応表_見せない.md。
+# 1本の動画に、5件（最後だけ4件）を行ごとに順に見せる。同じ文・同じ書体・同じ時刻で「掛けない」を左に並べた等倍版（差が見えない動きは、ここで落ちる）。
+# 入りの行：2.4 秒。退場の行：3.0 秒（歌い終わりは終わりの 1.35 秒前）。保持の行：3.4 秒（まれにしか出ない保持も拾うため長め）。
+# 「使ったときの見え方を見てもらう材料」であって、部品を選別する試験ではない
+
+T5_SERIES = {
+    "A": ("enter", ["word_slam", "type_to_slam", "word_spin", "dive_in", "hinge_drop"]),
+    "B": ("enter", ["stretch_out", "replace_in", "loop_in", "brake_in", "push_in"]),
+    "C": ("enter", ["key_first", "zoom_one", "under_lift", "line_wipe", "dot_grow"]),
+    "D": ("enter", ["ruby_drop", "bracket_open", "retype", "uneasy", "blink_creep"]),
+    "E": ("enter", ["jump_scare", "mirror_snap", "v_hold", "manifest", "claw_reveal"]),
+    "F": ("exit", ["word_kick", "push_out", "dive_glyph", "launch", "word_blink"]),
+    "G": ("exit", ["close_gap", "jump_cut_out", "stack_away", "strike", "to_dot"]),
+    "H": ("exit", ["line_feed", "bracket_close", "to_index", "key_last", "under_sink"]),
+    "I": ("exit", ["fold_vert", "pulled_down", "look_back", "turn_away", "shiver"]),
+    "J": ("exit", ["swallow", "flicker_die", "drain"]),
+    "K": ("hold", ["word_pulse", "counter_rock", "word_ride", "tick_shift", "beat_lean"]),
+    "L": ("hold", ["gap_breath", "key_pulse", "read_cursor", "outline_blink", "track_step"]),
+    "M": ("hold", ["twitch", "stare", "lag_one", "flicker_light"]),
+}
+T5_ROW = {"enter": 2.4, "exit": 3.0, "hold": 3.4}
+T5_TEXTS = [S1, S4, S2]
+T5_FIELD = {"enter": "entrance", "hold": "hold", "exit": "exit"}
+
+
+def _t5_rows(phase, names):
+    """行（文・開始・終わり・歌い終わり）と direction の行の項目（動きあり／なし）"""
+    sec = T5_ROW[phase]
+    lines, with_, without = [], {}, {}
+    for i, nm in enumerate(names):
+        t0 = 0.5 + i * sec
+        sung = t0 + sec - (1.35 if phase == "exit" else 0.1)
+        lines.append((T5_TEXTS[i % len(T5_TEXTS)], t0, t0 + sec, sung))
+    return lines
+
+
+def _t5_items(phase, names, look_role, with_motion):
+    base = {"role": look_role, "entrance": "cut", "tail": 60, "layout": "center"}
+    d = {}
+    for i, nm in enumerate(names):
+        it = dict(base)
+        if with_motion:
+            it[T5_FIELD[phase]] = nm
+        d[str(i + 1)] = it
+    return d
+
+
+def _t5_series(sym, phase, names, look_tag, look_name, role, out_dir, table):
+    lines = _t5_rows(phase, names)
+    dur = lines[-1][2] + 1.0
+    case = f"T5_{sym}_{look_tag}"
+    new = make_case(case, lines, dur, {"look": look_name, "lines": _t5_items(phase, names, role, True)}, out_dir=out_dir, root=out_dir, work_name=case)
+    old = make_case(case + "_なし", lines, dur, {"look": look_name, "lines": _t5_items(phase, names, role, False)}, out_dir=out_dir / "_なし", root=out_dir, work_name=case + "_なし")
+    side = out_dir / f"T5_{sym}_{look_tag}_並べ.mp4"
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(old), "-i", str(new), "-filter_complex", "[0:v][1:v]hstack=inputs=2[v]",
+                    "-map", "[v]", "-map", "1:a?", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20", "-c:a", "aac", str(side)], check=True)
+    for i, nm in enumerate(names):
+        t0 = lines[i][1]
+        d = kinetic_motion.load_design(phase, nm)
+        table.append(f"| {case} | 行{i + 1}（{t0:.1f}秒〜） | {phase}/{d['principle']}/{nm}（{d['label']}） | {'S1' if T5_TEXTS[i % 3] == S1 else 'S4' if T5_TEXTS[i % 3] == S4 else 'S2'} |")
+    return [new, side]
+
+
+def t5(out_dir=None, stills=False, series=None):
+    """入り・保持・退場の増補（W6）の62件のデモ。記号 A〜M。暗い地・白地。置き場 _work/_demo_T33/T5/"""
+    out_dir = Path(out_dir or (DEMO_DIR / "T5"))
+    out_dir.mkdir(parents=True, exist_ok=True)
+    made, table = [], []
+    for look_tag, (look_name, role) in T3_LOOKS.items():
+        for sym, (phase, names) in T5_SERIES.items():
+            if series and sym not in series:
+                continue
+            made += _t5_series(sym, phase, names, look_tag, look_name, role, out_dir, table)
+    (out_dir / "_対応表_見せない.md").write_text(
+        "# T5 の対応表（ユーザーには見せない）\n\n入り・保持・退場の増補（W6）62 件。記号（A〜M）ごとに5件（M は4件）を、行ごとに順に見せる。"
+        "「_並べ」は、左が同じ文・同じ時刻の「掛けない」（入り・保持・退場の動きなし）、右が動きあり（等倍。2160×1920）。\n\n"
+        "記号：" + "、".join(f"{k}＝{v[0]}" for k, v in T5_SERIES.items()) + "\n\n"
+        "地：暗い地＝demo-dark の heavy（角ゴ W9）、白地＝demo-white の heavy。文は S1・S4・S2 を順に使う（汎用の文だけ）。"
+        "行の長さ：入り 2.4 秒・退場 3.0 秒（歌い終わりは終わりの 1.35 秒前）・保持 3.4 秒。\n\n"
+        "| ファイル | 行 | 動き | 文 |\n|---|---|---|---|\n" + "\n".join(table) + "\n", encoding="utf-8")
+    return made
+
+
+def t5_measure(out_dir=None):
+    """62 件が画に出ているかの測定（人に見せない）。動きあり・なしを、行の全フレーム（30fps）で比べ、見える画素（RGB の差の最大値 2 以上）の割合の最大と、見えたフレームの数を出す。
+    暗い地・白地。保持は T5 の行（3.4 秒）、入りは入りの長さ＋止まっている間、退場は退場の窓。結果は T5/_測定_見せない.md"""
+    import numpy as np
+
+    out_dir = Path(out_dir or (DEMO_DIR / "T5"))
+    out_dir.mkdir(parents=True, exist_ok=True)
+    rows = []
+    saved = kinetic.render_kinetic
+    try:
+        for look_tag, (look_name, role) in T3_LOOKS.items():
+            for sym, (phase, names) in T5_SERIES.items():
+                lines = _t5_rows(phase, names)
+                dur = lines[-1][2] + 1.0
+                rens = {}
+                for with_ in (True, False):
+                    case = f"T5m_{sym}_{look_tag}_{'a' if with_ else 'n'}"
+                    cap = {}
+
+                    def fake(image_path, audio_path, plan, beats, style, output_path, progress=None, t_start=None, t_end=None, backgrounds=None, look=None, cap=cap):
+                        cap.update(image_path=image_path, plan=plan, beats=beats, style=style, backgrounds=backgrounds, look=look)
+                        return Path("/dev/null")
+
+                    kinetic.render_kinetic = fake
+                    make_case(case, lines, dur, {"look": look_name, "lines": _t5_items(phase, names, role, with_)}, out_dir=out_dir / "_測定の作業", root=out_dir / "_測定の作業", work_name=case)
+                    rens[with_] = kinetic.KineticRenderer(cap["image_path"], cap["plan"], cap["beats"], cap["style"], duration=dur, backgrounds=cap["backgrounds"], look=cap["look"])
+                for i, nm in enumerate(names):
+                    t0, t1 = lines[i][1], lines[i][2]
+                    vis, mx, md = 0, 0.0, 0
+                    nfr = 0
+                    for k in range(int(t0 * 30), int(t1 * 30)):
+                        t = k / 30.0
+                        a = np.asarray(rens[True].frame_at(t).convert("RGB"), dtype=np.int16)
+                        b = np.asarray(rens[False].frame_at(t).convert("RGB"), dtype=np.int16)
+                        d = np.abs(a - b).max(axis=2)
+                        r = float((d >= 2).mean() * 100)
+                        nfr += 1
+                        if r > 0.0:
+                            vis += 1
+                        mx = max(mx, r)
+                        md = max(md, int(d.max()))
+                    rows.append((phase, nm, look_tag, nfr, vis, mx, md))
+    finally:
+        kinetic.render_kinetic = saved
+    zero = [r for r in rows if r[4] == 0]
+    lines_out = ["# T5 の測定（人に見せない）", "",
+                 "動きあり・なしを同じ文・同じ時刻で描き、行の全フレーム（30fps）で RGB の差の最大値が 2 以上の画素の割合（見える %）を取った。"
+                 "見える%の最大が 0 の動きが「画に出ていない」。", "",
+                 f"動きの数：{len({(r[0], r[1]) for r in rows})}。画に出ていない（どの地でも見えたフレームが 0）：{len([1 for k in {(r[0], r[1]) for r in rows} if all(x[4] == 0 for x in rows if (x[0], x[1]) == k)])} 件。", "",
+                 "| 群 | 動き | 地 | 行のフレーム数 | 見えたフレーム数 | 見える%の最大 | maxΔ |", "|---|---|---|---|---|---|---|"]
+    for r in rows:
+        lines_out.append(f"| {r[0]} | {r[1]} | {r[2]} | {r[3]} | {r[4]} | {r[5]:.2f} | {r[6]} |")
+    (out_dir / "_測定_見せない.md").write_text("\n".join(lines_out) + "\n", encoding="utf-8")
+    return rows
+
+
 def main():
     ap = argparse.ArgumentParser(description="部品のデモ動画を作る（本番と同じ描画の経路）")
-    ap.add_argument("demo", choices=["D1", "D2", "D1o", "D2o", "D3", "D3R", "D4", "D5", "D6", "D6-N", "D6-P", "C1", "C2", "K1", "K2", "K3", "T1", "T1F", "T1F-M", "T2", "T3"])
+    ap.add_argument("demo", choices=["D1", "D2", "D1o", "D2o", "D3", "D3R", "D4", "D5", "D6", "D6-N", "D6-P", "C1", "C2", "K1", "K2", "K3", "T1", "T1F", "T1F-M", "T2", "T3", "T5"])
+    ap.add_argument("--series", help="T5 だけ：作る記号（例 A,B）。省略は全部")
+    ap.add_argument("--measure", action="store_true", help="T5 だけ：デモ動画は作らず、62 件が画に出ているかの測定だけを行う（T5/_測定_見せない.md）")
     ap.add_argument("--out", help="出力先（既定: _work/_demo_T33/<名前>/。D6-N・D6-P は _work/_demo_T33/_test_再生しない/<名前>/）")
     ap.add_argument("--stills", action="store_true", help="静止画一覧も作る")
     ap.add_argument("--no-trans-check", action="store_true",
@@ -1018,6 +1162,14 @@ def main():
         kinetic_points.UNSAFE_SKIP_TRACK_RULES = True
     if args.no_trans_check:
         kinetic.TRANS_FLICKER_CHECK = False
+    if args.demo == "T5":
+        if args.measure:
+            rows = t5_measure(args.out)
+            print(f"[DEMO] 測定 {len(rows)} 行")
+            return
+        for p in t5(args.out, args.stills, args.series.split(",") if args.series else None):
+            print(f"[DEMO] {p}")
+        return
     for p in {"D1": d1, "D2": d2, "D1o": d1o, "D2o": d2o, "D3": d3, "D3R": d3r, "D4": d4, "D5": d5, "D6": d6,
               "D6-N": d6n, "D6-P": d6p, "C1": c1, "C2": c2, "K1": k1, "K2": k2, "K3": k3, "T1": t1, "T1F": t1f, "T1F-M": t1fm, "T2": t2, "T3": t3}[args.demo](args.out, args.stills):
         print(f"[DEMO] {p}")

@@ -1,0 +1,18 @@
+{
+ "principle": "train",
+ "name": "loop_in",
+ "label": "ループ入り",
+ "note": "全部の字が同じ輪の軌道に乗って、電車のように順に持ち場へ入る",
+ "phase": "enter",
+ "dur": {
+  "k": 0.5,
+  "min": 0.4,
+  "max": 1.1
+ },
+ "min_cut": 0.5,
+ "params": {
+  "mode": "loop",
+  "dist": 0.55,
+  "spread": 0.5
+ }
+}

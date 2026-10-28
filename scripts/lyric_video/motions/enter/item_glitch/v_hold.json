@@ -1,0 +1,17 @@
+{
+ "principle": "item_glitch",
+ "name": "v_hold",
+ "label": "垂直同期",
+ "note": "行がテレビの垂直同期が外れたように流れて、定まる",
+ "phase": "enter",
+ "dur": {
+  "k": 0.4,
+  "min": 0.35,
+  "max": 0.8
+ },
+ "params": {
+  "mode": "v_hold",
+  "rolls": 2.6,
+  "pad_em": 0.25
+ }
+}

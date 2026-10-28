@@ -1,0 +1,17 @@
+{
+ "principle": "word_land",
+ "name": "stretch_out",
+ "label": "伸び出し",
+ "note": "語が頭の字から、巻き尺のように伸びて、元の長さに弾んで戻る",
+ "phase": "enter",
+ "dur": {
+  "k": 0.45,
+  "min": 0.32,
+  "max": 1.0
+ },
+ "params": {
+  "mode": "stretch",
+  "spread": 0.55,
+  "alpha_k": 8
+ }
+}

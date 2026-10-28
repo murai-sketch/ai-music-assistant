@@ -1,0 +1,15 @@
+{
+ "principle": "turn",
+ "name": "turn_away",
+ "label": "背を向ける",
+ "note": "字が1つずつ背を向け（横幅が0を過ぎて裏返り）、暗くなって消える",
+ "phase": "exit",
+ "dur": {
+  "k": 0.4,
+  "min": 0.4,
+  "max": 0.9
+ },
+ "params": {
+  "mode": "away"
+ }
+}

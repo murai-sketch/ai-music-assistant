@@ -1,0 +1,18 @@
+{
+ "principle": "word_land",
+ "name": "dive_in",
+ "label": "手前から語",
+ "note": "語が手前から、大きくぼけた状態で次々に飛び込み、着地で定まる",
+ "phase": "enter",
+ "dur": {
+  "k": 0.45,
+  "min": 0.32,
+  "max": 1.0
+ },
+ "params": {
+  "mode": "dive",
+  "spread": 0.55,
+  "s_from": 5.5,
+  "alpha_k": 2.2
+ }
+}

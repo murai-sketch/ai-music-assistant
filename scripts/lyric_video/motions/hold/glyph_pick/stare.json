@@ -1,0 +1,11 @@
+{
+ "principle": "glyph_pick",
+ "name": "stare",
+ "label": "見つめる字",
+ "note": "ときどき1字がゆっくり首をかしげてこちらを向き、止まって、戻る",
+ "phase": "hold",
+ "params": {
+  "mode": "stare",
+  "amp": 1.0
+ }
+}

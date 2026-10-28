@@ -1,0 +1,16 @@
+{
+ "principle": "mask",
+ "name": "swallow",
+ "label": "闇に呑まれる",
+ "note": "1点から闇の染みが広がり、行を呑み込む",
+ "phase": "exit",
+ "dur": {
+  "k": 0.4,
+  "min": 0.4,
+  "max": 0.9
+ },
+ "params": {
+  "mode": "swallow",
+  "points": 22
+ }
+}

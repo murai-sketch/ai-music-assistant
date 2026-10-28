@@ -1,0 +1,21 @@
+{
+ "principle": "word_land",
+ "name": "word_slam",
+ "label": "語ごとスラム",
+ "note": "語が1つずつ、大きな字から叩きつけるように着地し、すでに着地した語が衝撃で揺れる",
+ "phase": "enter",
+ "dur": {
+  "k": 0.45,
+  "min": 0.32,
+  "max": 1.0
+ },
+ "min_cut": 0.5,
+ "params": {
+  "mode": "slam",
+  "spread": 0.62,
+  "s_from": 3.1,
+  "rot_from": 7,
+  "alpha_k": 7,
+  "knock": 0.09
+ }
+}

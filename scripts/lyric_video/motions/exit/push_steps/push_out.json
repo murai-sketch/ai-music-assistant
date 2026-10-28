@@ -1,0 +1,17 @@
+{
+ "principle": "push_steps",
+ "name": "push_out",
+ "label": "押し出し退場",
+ "note": "行が語の幅ずつ送られ、行頭を過ぎた語から薄れる",
+ "phase": "exit",
+ "dur": {
+  "k": 0.32,
+  "min": 0.3,
+  "max": 0.75
+ },
+ "params": {
+  "back": 1.6,
+  "step_frac": 0.8,
+  "fade_em": 0.45
+ }
+}

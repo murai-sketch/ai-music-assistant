@@ -246,6 +246,15 @@ PARTS = {
 }
 
 
+# W6 の入り・保持・退場（kinetic_motion）。意匠は motions/<群>/<原理>/<意匠>.json。名前は群の中で1つ。JSON を足すと増える
+import kinetic_motion as _km
+
+for _ph in ("enter", "hold", "exit"):
+    for _n in _km.design_names(_ph):
+        _d = _km.load_design(_ph, _n)
+        PARTS[_ph][_n] = _p(_JIZURA, note=f"{_d['label']}（{_d['principle']}）。{_d['note']}" + ("。点滅の規則に近い動き（自動の割り当てには入れない）" if _d["fast"] else ""))
+
+
 # ---------------------------------------------------------------------------
 # 気分（mood）と、自動の割り当てが引く表（tags・off）
 #
@@ -725,6 +734,7 @@ def verify():
     import kinetic
     import kinetic_bg
     import kinetic_fx
+    import kinetic_motion
     import kinetic_points
     import kinetic_vertical
     import look
@@ -773,7 +783,20 @@ def verify():
     if "treat" not in look.LINE_ITEM_KEYS:
         bad.append("direction の行の項目 treat が look.LINE_ITEM_KEYS にありません")
     same("treat_design（全部の名前 ＝ kinetic_treat.all_names）", names("treat_design"), kinetic_treat.all_names())
-    same("hold（kinetic.HOLD_MOTIONS ＋ heartbeat ＋ carry）", names("hold"), tuple(kinetic.HOLD_MOTIONS) + ("heartbeat", kinetic.CARRY))
+    same("hold（kinetic.HOLD_MOTIONS ＋ heartbeat ＋ carry ＋ W6 の保持）", names("hold"),
+         tuple(kinetic.HOLD_MOTIONS) + ("heartbeat", kinetic.CARRY) + kinetic_motion.design_names("hold"))
+    # W6（kinetic_motion）：意匠の JSON の検査・原理の置き場・群ごとの名前（登録表 ＝ motions/ のファイル）・既存の名前と重ならない
+    bad.extend(kinetic_motion.catalog_problems())
+    for ph in ("enter", "hold", "exit"):
+        same(f"{ph} の W6 の意匠（登録表の since=JIZURA で motions/{ph}/ のもの ＝ kinetic_motion の一覧）",
+             [n for n, p in PARTS[ph].items() if n in kinetic_motion.design_names(ph)], kinetic_motion.design_names(ph))
+    old_names = {"enter": set(kinetic.ENTRANCE_FRAMES) - set(kinetic_motion.design_names("enter")),
+                 "hold": set(kinetic.HOLD_MOTIONS) | {"heartbeat", kinetic.CARRY},
+                 "exit": {"swap", "fade", "fall", "drift", "fly", "split", "shatter", "erase"}}
+    for ph, olds in old_names.items():
+        dup = sorted(olds & set(kinetic_motion.design_names(ph)))
+        if dup:
+            bad.append(f"{ph}: W6 の意匠の名前が今までの名前と重なります {dup}")
     for n in names("decor"):
         if not hasattr(kinetic_fx.Decor, "_" + n):
             bad.append(f"decor '{n}' に Decor._{n} がありません")

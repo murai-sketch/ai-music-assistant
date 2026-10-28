@@ -1,0 +1,14 @@
+{
+ "principle": "glyph_pick",
+ "name": "outline_blink",
+ "label": "白抜き明滅",
+ "note": "ときどき1字が一瞬だけ白抜きの輪郭だけになる",
+ "phase": "hold",
+ "params": {
+  "mode": "outline",
+  "amp": 1.0,
+  "chance": 0.28
+ },
+ "fast": true,
+ "judge": "フレームごとに出る・消える・明るさが飛ぶ動き。点滅の規則（1秒に3回以上の 0.10 以上の変化を出さない）に近いので、書き出したあとの点滅の検査（measure_flicker）で確かめる。自動の割り当てには入れない"
+}

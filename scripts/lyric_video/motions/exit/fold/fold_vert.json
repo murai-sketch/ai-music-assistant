@@ -1,0 +1,16 @@
+{
+ "principle": "fold",
+ "name": "fold_vert",
+ "label": "縦組に折れる",
+ "note": "横の行が縦の列に折れる（縦の列は横の行に折れる）。そのあと薄れる",
+ "phase": "exit",
+ "dur": {
+  "k": 0.35,
+  "min": 0.4,
+  "max": 0.8
+ },
+ "params": {
+  "fold_frac": 0.5,
+  "fade_start": 0.36
+ }
+}

@@ -1,0 +1,15 @@
+{
+ "principle": "zoom_into",
+ "name": "dive_glyph",
+ "label": "一字へ突入",
+ "note": "1字の中へ突入する：行が膨らみ、ほかの字が脇を飛び去る",
+ "phase": "exit",
+ "dur": {
+  "k": 0.3,
+  "min": 0.3,
+  "max": 0.7
+ },
+ "params": {
+  "far": 34
+ }
+}

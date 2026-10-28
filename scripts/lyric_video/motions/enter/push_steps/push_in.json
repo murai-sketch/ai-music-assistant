@@ -1,0 +1,18 @@
+{
+ "principle": "push_steps",
+ "name": "push_in",
+ "label": "押し込み",
+ "note": "語が行の終わりに1つずつ着き、前の語を押して持ち場へ送る",
+ "phase": "enter",
+ "dur": {
+  "k": 0.45,
+  "min": 0.32,
+  "max": 1.0
+ },
+ "min_cut": 0.45,
+ "params": {
+  "back": 1.5,
+  "step_frac": 0.75,
+  "lead": 0.6
+ }
+}

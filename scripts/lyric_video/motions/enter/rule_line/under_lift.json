@@ -1,0 +1,17 @@
+{
+ "principle": "rule_line",
+ "name": "under_lift",
+ "label": "下線から立つ",
+ "note": "下線が引かれ、字がそこから立ち上がり、線が引っ込む",
+ "phase": "enter",
+ "dur": {
+  "k": 0.4,
+  "min": 0.4,
+  "max": 0.9
+ },
+ "params": {
+  "style": "lift",
+  "line_em": 0.56,
+  "width_em": 0.05
+ }
+}

@@ -1,0 +1,18 @@
+{
+ "principle": "word_cycle",
+ "name": "replace_in",
+ "label": "入れ替わり登場",
+ "note": "語が真ん中に大きく1つずつ現れては入れ替わり、最後に全部が持ち場へ飛ぶ",
+ "phase": "enter",
+ "dur": {
+  "k": 0.5,
+  "min": 0.45,
+  "max": 1.2
+ },
+ "min_cut": 0.7,
+ "params": {
+  "cycle_frac": 0.7,
+  "big_max": 2.4,
+  "pop": 0.35
+ }
+}

@@ -1,0 +1,18 @@
+{
+ "principle": "train",
+ "name": "launch",
+ "label": "急発進",
+ "note": "行が引き離されるように去る：先頭が先に出て、後ろが伸びる鎖で続く",
+ "phase": "exit",
+ "dur": {
+  "k": 0.3,
+  "min": 0.3,
+  "max": 0.65
+ },
+ "params": {
+  "mode": "launch",
+  "dist": 1.25,
+  "spread": 0.35,
+  "stretch": 0.35
+ }
+}

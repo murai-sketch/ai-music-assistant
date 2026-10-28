@@ -1,0 +1,12 @@
+{
+ "principle": "word_motion",
+ "name": "counter_rock",
+ "label": "逆回転ゆれ",
+ "note": "隣り合う語が噛み合う歯車のように逆向きに揺れる",
+ "phase": "hold",
+ "params": {
+  "mode": "rock",
+  "amp": 1.0,
+  "hz": 0.55
+ }
+}

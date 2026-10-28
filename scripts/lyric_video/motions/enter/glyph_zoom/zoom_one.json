@@ -1,0 +1,19 @@
+{
+ "principle": "glyph_zoom",
+ "name": "zoom_one",
+ "label": "一字ずつ拡大",
+ "note": "字が1つずつ画面の中ほどに大きく出て、持ち場へ収まる",
+ "phase": "enter",
+ "dur": {
+  "k": 0.55,
+  "min": 0.4,
+  "max": 1.5,
+  "per_glyph": 0.14,
+  "base": 0.2
+ },
+ "min_cut": 1.0,
+ "params": {
+  "big_max": 2.6,
+  "hold_frac": 0.38
+ }
+}

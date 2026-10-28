@@ -40,6 +40,12 @@ _WARP_WHY = ("字の変形（warp）は、役の書体で幅を決めるテー�
              "_Cut が止める。自動に入れるには従来の経路に warp の幅の見積もりを足す必要がある（別課題）")
 
 
+_FAST_WHY = ("フレームごとに出る・消える・明るさが飛ぶ動き（kinetic_motion の fast）。点滅の規則（1秒に3回以上の 0.10 以上の変化を出さない）に近く、"
+             "自動の割り当ては書き出したあとの点滅の検査（measure_flicker）を通る保証を持たないので入れない。direction で名指しして、書き出しの検査で確かめる")
+_MOTION_WHY = ("語・行・鍵の字など行の形（kinetic_motion.Geo。語は字種の変わり目で切る。単語の時刻を持たない）に頼る動き。自動の曲（direction なし・テーマなし）の行での見え方が"
+               "未検証（背景の絵・下敷き・装飾と重なったときの見え方。要検証）なので、いまは入れない。direction で名指しして使う")
+
+
 def excluded():
     """自動の割り当てに入れない部品 {(群, 名前): 理由}。構図の縦組みの意匠は kinetic_layout.uses_vertical で拾う（ファイルを開くので遅延）"""
     out = {}
@@ -51,6 +57,12 @@ def excluded():
     for dn in kinetic_treat.design_names("warp"):
         out[("treat_design", f"warp/{dn}")] = _WARP_WHY
     out[("treat_design", "mark/bouten")] = "傍点は karaoke の入りの行（direction の曲だけ）に掛かる。自動の曲には karaoke の行が無い"
+    # W6（入り・保持・退場の増補。kinetic_motion）は気分のタグを付けていない（kinetic_parts の tags は空）ので、enabled_techniques は選ばない。理由を残す
+    import kinetic_motion
+    for ph in ("enter", "hold", "exit"):
+        for dn in kinetic_motion.design_names(ph):
+            d = kinetic_motion.load_design(ph, dn)
+            out[(ph, dn)] = (_FAST_WHY if d["fast"] else _MOTION_WHY)
     for n in ("whip", "wipe_diagonal"):
         out[("trans", n)] = ("明るさの変化が大きい部類（kinetic_trans.FLASHY）。前の切り替えから 2 秒以上空ける規則（MIN_FLASH_GAP）と絡み、"
                              "違反すると描画器が止まる。自動の割り当ては切り替えの間隔を調整しないので入れない（direction で間隔を見て名指しする）")

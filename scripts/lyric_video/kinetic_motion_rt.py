@@ -1,0 +1,583 @@
+# -*- coding: utf-8 -*-
+"""
+kinetic_motion_rt.py
+W6（kinetic_motion）の動きを、1カット（kinetic._Cut）の中で走らせて描くところ。
+
+  Runtime      カットごとに1つ。入り・保持・退場の名前（entrance・hold・exit）に W6 の意匠があるときだけ作る。
+               時刻 tl での Out（原理の結果）を返し（フレームごとに1回だけ計算して持つ）、glyph_state が使う位置・大きさ・傾き・不透明度に畳む（combine）。
+  draw_motion  W6 の動きを持つカットの字を描く（横伸縮・斜め・色の置き換え・字の差し替え・白抜き・窓・多角形の窓・行の複写・線や形・カーソル）。
+               W6 の動きを持たないカットは通らない（今までの描き方のまま）
+
+座標：Out の座標は行の座標（アンカーからの相対。傾き base_angle をかける前）。回転は時計回りが正（PIL の rotate の符号は反対なので、tuple の angle には -rot を入れる）。
+"""
+
+import math
+
+import numpy as np
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
+
+import kinetic_motion as km
+
+FPS = 30
+SS = 3          # 線・形の超サンプリング
+
+
+def _hexrgb(c):
+    if isinstance(c, str):
+        c = c.lstrip("#")
+        return tuple(int(c[i:i + 2], 16) for i in (0, 2, 4))
+    return tuple(int(v) for v in c[:3])
+
+
+def names_of(cut):
+    """カットの行の W6 の名前 (入り, 保持, 退場)。W6 でないものは None"""
+    en, ho, ex = cut.get("entrance"), cut.get("hold"), cut.get("exit")
+    return (en if km.is_motion("enter", en) else None, ho if km.is_motion("hold", ho) else None, ex if km.is_motion("exit", ex) else None)
+
+
+def uses_motion(cut):
+    return any(names_of(cut))
+
+
+def check_cut(cut, vertical, karaoke):
+    """W6 の動きと、行の他の項目の組み合わせの検査（止める）。戻り値：なし。止めるときは LookError"""
+    from look import LookError
+
+    en, ho, ex = names_of(cut)
+    n = cut["index"]
+    dur = cut["end"] - cut["start"]
+    for ph, nm in (("enter", en), ("hold", ho), ("exit", ex)):
+        if nm is None:
+            continue
+        d = km.load_design(ph, nm)
+        if dur + 1e-9 < d["min_cut"]:
+            raise LookError(f"行{n}: {ph} '{nm}' は長さ {d['min_cut']} 秒以上の行だけに掛けます（この行は {dur:.2f} 秒）")
+        if vertical and d["vertical"] == "none":
+            raise LookError(f"行{n}: {ph} '{nm}' は縦組みの行には掛けません")
+    if (ho or ex) and (karaoke or cut.get("entrance") in ("karaoke", "mask", "stamp")):
+        raise LookError(f"行{n}: 保持・退場の W6 の動き（{ho or ex}）は入り {cut.get('entrance')} の行には掛けません（字の描き方が別の経路）")
+    if en and (cut.get("reveal") or cut.get("rule_in") or cut.get("step")):
+        raise LookError(f"行{n}: 入り '{en}' は reveal・rule_in・step と一緒に使えません（入りの動きが重なる）")
+    if (en or ho) and cut.get("exit") in ("split", "shatter"):
+        raise LookError(f"行{n}: 退場 {cut.get('exit')} は W6 の入り・保持と一緒に使えません（字を割る描き方が別の経路）")
+
+
+class Runtime:
+    def __init__(self, o):
+        self.o = o
+        self.cut = o.cut
+        self.names = names_of(o.cut)
+        self._geo = None
+        self._cache = {}
+        self._pal = None
+
+    # --- 材料 ---
+
+    def geo(self):
+        if self._geo is None:
+            o = self.o
+            vert = (o.cut["layout"] == "vertical" and bool(o.cut.get("vertical_typeset"))) or bool(getattr(o, "_slots_vertical", False))
+            self._geo = km.Geo(o.glyphs, o.size, vert=vert)
+        return self._geo
+
+    def pal(self):
+        if self._pal is None:
+            o = self.o
+            text, stroke, accent = o.colors
+            bg = o.palette_bg if o.palette_bg is not None else stroke
+            t, b, a = _hexrgb(text), _hexrgb(bg), _hexrgb(accent)
+            sub = getattr(o, "_look_sub", None)
+            sub = _hexrgb(sub) if sub else km.mix(b, t, 0.45)
+            self._pal = {"text": t, "bg": b, "accent": a, "sub": sub}
+        return self._pal
+
+    def _beat(self, t_abs):
+        import bisect
+        beats = self.o.beats
+        if not beats:
+            return None
+        k = bisect.bisect_right(beats, t_abs) - 1
+        if k < 0:
+            return None
+        if k + 1 < len(beats):
+            ln = beats[k + 1] - beats[k]
+        elif k >= 1:
+            ln = beats[k] - beats[k - 1]
+        else:
+            ln = 0.0
+        return (t_abs - beats[k], k, ln)
+
+    def lens(self, dur):
+        """入り・退場の長さ（秒）"""
+        en, ho, ex = self.names
+        n = self.geo().n
+        li = km.phase_len("enter", en, dur, n) if en else 0.0
+        lx = km.phase_len("exit", ex, dur, n) if ex else 0.0
+        return li, lx
+
+    # --- 結果 ---
+
+    def outs(self, tl, dur):
+        """時刻 tl（カットの始まりからの秒）で効いている群の [(群, 名前, Out)]。同じ時刻は1回だけ計算する"""
+        key = (round(tl * 1000), round(dur * 1000))
+        hit = self._cache.get(key)
+        if hit is not None:
+            return hit
+        if len(self._cache) > 48:
+            self._cache.clear()
+        cut = self.cut
+        en, ho, ex = self.names
+        geo = self.geo()
+        o = self.o
+        li, lx = self.lens(dur)
+        t_abs = cut["start"] + tl
+        step = int(math.floor(t_abs * FPS + 1e-6))
+        seed = km.hh("cut", cut["index"])
+        beat = self._beat(t_abs)
+        res = []
+
+        def ctx(phase, p, t, dphase, amt=1.0):
+            c = km.Ctx(geo, phase, p, t, amt, step, tl, seed, beat, self.pal(), dur, dphase, cut_n=geo.n)
+            c.anchor = o.anchor
+            return c
+
+        if en and li > 0:
+            p = tl / li
+            if p < 1.0:
+                res.append(("enter", en, km.run("enter", en, ctx("enter", max(p, 0.0), tl, li))))
+        if ex and lx > 0:
+            te = tl - (dur - lx)
+            if te > 0:
+                p = min(te / lx, 1.0)
+                res.append(("exit", ex, km.run("exit", ex, ctx("exit", p, te, lx))))
+        if ho:
+            f = tl * FPS
+            E = li * FPS if en else _entrance_frames(o, dur)
+            if f > E:
+                remain = (dur - tl) * FPS
+                since = f - E
+                amt = min(since / (0.25 * FPS), 1.0) * min(max(remain, 0.0) / max(lx * FPS if ex else o._exit_frames(dur), 1.0), 1.0)
+                if amt > 0:
+                    res.append(("hold", ho, km.run("hold", ho, ctx("hold", 0.0, tl, 0.0, amt))))
+        self._cache[key] = res
+        return res
+
+    def state_for(self, gi, outs):
+        """字 gi の W6 の状態を畳んだもの：(dx, dy, s, rot, alpha_mult, item_s, item_dx, item_dy, item_rot)"""
+        gs_dx = gs_dy = 0.0
+        s = 1.0
+        rot = 0.0
+        a = 1.0
+        item_s = 1.0
+        idx = idy = irot = 0.0
+        for _ph, _nm, out in outs:
+            g = out.g[gi] if gi < len(out.g) else None
+            if g is not None:
+                if g.hide:
+                    a = 0.0
+                else:
+                    gs_dx += g.dx
+                    gs_dy += g.dy
+                    s *= g.s
+                    rot += g.rot
+                    a *= g.a
+            it = out.item
+            a *= it.a
+            item_s *= it.s
+            idx += it.dx
+            idy += it.dy
+            irot += it.rot
+        return gs_dx, gs_dy, s, rot, a, item_s, idx, idy, irot
+
+    def combine(self, gi, g, tup, tl, dur, hold=True):
+        """glyph_state の (dx, dy, scale, angle, alpha, crop_top, crop_right) に W6 の動きを足す。W6 の動きが効いていなければそのまま返す。
+        hold＝False は保持の動きを足さない（「止まっている」の判定が、意図した保持の動きを除いて見るため）"""
+        outs = self.outs(tl, dur)
+        if not hold:
+            outs = [x for x in outs if x[0] != "hold"]
+        if not outs:
+            return tup
+        dx, dy, scale, angle, alpha, ct, cr = tup
+        o = self.o
+        gdx, gdy, s, rot, a, isc, idx, idy, irot = self.state_for(gi, outs)
+        if (not gdx and not gdy and s == 1.0 and not rot and a == 1.0 and isc == 1.0 and not idx and not idy and not irot):
+            return tup
+        rad = math.radians(o.base_angle)
+        ca, sa = math.cos(rad), math.sin(rad)
+        # 位置：行の座標で、元の中心 (cx*scale, cy*scale) に W6 の動き（字ごと＋行まるごと）を足し、字の大きさの変化は字の中心を動かさない
+        bx, by = g["cx"] * scale, g["cy"] * scale
+        vx, vy = bx + gdx + idx, by + gdy + idy
+        tot_s = scale * isc * s
+        if irot:
+            c2, s2 = math.cos(math.radians(irot)), math.sin(math.radians(irot))
+            vx, vy = vx * c2 - vy * s2, vx * s2 + vy * c2
+        if isc != 1.0:
+            vx, vy = vx * isc, vy * isc
+        # pipeline の中心 = R(cx * tot_s) + d  → d = R(v) - R(cx * tot_s)
+        px, py = g["cx"] * tot_s, g["cy"] * tot_s
+        ddx = (vx * ca - vy * sa) - (px * ca - py * sa)
+        ddy = (vx * sa + vy * ca) - (px * sa + py * ca)
+        return dx + ddx, dy + ddy, tot_s, angle - rot - irot, alpha * a, ct, cr
+
+    # --- 描くときの追加の状態 ---
+
+    def extras(self, gi, outs):
+        """字 gi の、tuple に畳めない状態（横伸縮 sx・sy、斜め skew、色、字の差し替え、白抜き、窓）。無ければ None"""
+        sx = sy = 1.0
+        skew = 0.0
+        color = ch = None
+        outline = False
+        cx = cy = None
+        any_ = False
+        for _ph, _nm, out in outs:
+            g = out.g[gi] if gi < len(out.g) else None
+            if g is not None and not g.hide:
+                if g.sx != 1.0 or g.sy != 1.0 or g.skew or g.color is not None or g.ch is not None or g.outline or g.clipx or g.clipy:
+                    any_ = True
+                sx *= g.sx
+                sy *= g.sy
+                skew += g.skew
+                if g.color is not None:
+                    color = g.color
+                if g.ch is not None and ch is None:
+                    ch = g.ch
+                outline = outline or g.outline
+                if g.clipx is not None:
+                    cx = g.clipx if cx is None else (max(cx[0], g.clipx[0]), min(cx[1], g.clipx[1]))
+                if g.clipy is not None:
+                    cy = g.clipy if cy is None else (max(cy[0], g.clipy[0]), min(cy[1], g.clipy[1]))
+            if out.item.color is not None and color is None:
+                color = out.item.color
+                any_ = True
+        if not any_:
+            return None
+        return {"sx": sx, "sy": sy, "skew": skew, "color": color, "ch": ch, "outline": outline, "clipx": cx, "clipy": cy}
+
+    def blank_ok(self, tl, dur):
+        """時刻 tl で、文字が1つも描かれなくてよいか（意図した空白）。意匠の blank：any＝その群のあいだ、tail＝退場の進み p が 0.7 以上の間。
+        入りで線・枠・カーソルを描いている間（Out の post・cursor が見える）も、描かれているものがあるので空とは数えない"""
+        for ph, nm, out in self.outs(tl, dur):
+            b = km.load_design(ph, nm)["blank"]
+            if b == "any" or (b == "tail" and ph == "exit" and out.p >= 0.7):
+                return True
+            if out.cursor is not None or any((pr[-1] if pr[0] != "circle" else pr[-1]) > 0.05 for pr in out.post if pr[0] in ("line", "rect", "circle", "poly")):
+                return True
+        return False
+
+    def at_rest(self, gi, tl, dur):
+        """字 gi が、W6 の動きに関して最終の状態にあるか（_read_run が使う。横伸縮・斜め・色・字の差し替え・白抜き・窓・多角形の窓・線や形が無い）"""
+        outs = self.outs(tl, dur)
+        for _ph, nm, out in outs:
+            if _ph == "hold":
+                continue          # 保持の動きは止まっているかの判定から除く（hold=False と同じ扱い）
+            g = out.g[gi] if gi < len(out.g) else None
+            if g is not None and (g.hide or not g.identity()):
+                return False
+            if out.window is not None or out.mask is not None or out.echo is not None or out.post or out.cursor is not None:
+                return False
+            it = out.item
+            if it.dx or it.dy or it.a != 1.0 or it.s != 1.0 or it.rot or it.color is not None:
+                return False
+        return True
+
+
+def _entrance_frames(o, dur):
+    import kinetic
+    return kinetic._entrance_frames_of(o.cut.get("entrance"), dur, len(o.glyphs))
+
+
+# ---------------------------------------------------------------------------
+# 描く
+
+def _tint(img, rgb):
+    out = Image.new("RGBA", img.size, tuple(rgb) + (255,))
+    out.putalpha(img.getchannel("A"))
+    return out
+
+
+def _outline(img, rgb, px):
+    a = img.getchannel("A")
+    er = a.filter(ImageFilter.MinFilter(2 * px + 1))
+    ring = ImageChops.subtract(a, er)
+    out = Image.new("RGBA", img.size, tuple(rgb) + (255,))
+    out.putalpha(ring)
+    return out
+
+
+def motion_image(sprites, key, img, sx, sy, skew, angle, alpha, clipx, clipy, ct, cr, tint, outline, out_rgb):
+    """W6 の描画用の画像（横伸縮 sx・sy は倍率。負は反転。skew は度）。作ったものは sprites.xform に入れる（鍵に全部の入力を含める）"""
+    q = lambda v, s: round(v / s) * s
+    # 鍵に入れた量子化した値で作る（量子化する前の値で作ると、同じ鍵に違う画像が入る：入りの途中の大きさ 1.009 で作った画像を、止まっている 1.0 の字が使ってしまう）
+    sx, sy, skew, angle, alpha = q(sx, 0.02), q(sy, 0.02), q(skew, 0.5), round(angle), round(alpha * 20) / 20
+    ct, cr = round(ct * 20) / 20, round(cr * 20) / 20
+    clipx = None if clipx is None else (round(clipx[0] / 2) * 2, round(clipx[1] / 2) * 2)
+    clipy = None if clipy is None else (round(clipy[0] / 2) * 2, round(clipy[1] / 2) * 2)
+    kk = ("mx", key, sx, sy, skew, angle, alpha, clipx, clipy, ct, cr, tint, outline, out_rgb)
+    hit = sprites.xform.get(kk)
+    if hit is not None or kk in sprites.xform:
+        return hit
+    if len(sprites.xform) > 6000:
+        sprites.xform.clear()
+    im = img
+    if outline:
+        im = _outline(im, out_rgb or (255, 255, 255), max(2, int(round(min(im.size) * 0.035))))
+    elif tint is not None:
+        im = _tint(im, tint)
+    w, h = im.size
+    if clipx is not None or clipy is not None or ct > 0 or cr > 0:
+        a = np.asarray(im.getchannel("A"), dtype=np.uint8).copy()
+        if clipx is not None:
+            x0, x1 = int(round(w / 2 + clipx[0])), int(round(w / 2 + clipx[1]))
+            a[:, :max(x0, 0)] = 0
+            a[:, max(x1, 0):] = 0
+        if clipy is not None:
+            y0, y1 = int(round(h / 2 + clipy[0])), int(round(h / 2 + clipy[1]))
+            a[:max(y0, 0), :] = 0
+            a[max(y1, 0):, :] = 0
+        if ct > 0:
+            a[:int(h * ct), :] = 0
+        if cr > 0:
+            a[:, max(int(w * (1 - cr)), 0):] = 0
+        im = im.copy()
+        im.putalpha(Image.fromarray(a, "L"))
+    mir = sx < 0
+    if mir:
+        im = ImageOps.mirror(im)
+    nw, nh = max(int(round(w * abs(sx))), 1), max(int(round(h * abs(sy))), 1)
+    if (nw, nh) != (w, h):
+        im = im.resize((nw, nh), Image.BILINEAR)
+    if skew:
+        w2, h2 = im.size
+        t = math.tan(math.radians(skew))
+        pad = int(math.ceil(abs(t) * h2 / 2.0)) + 1
+        im = im.transform((w2 + 2 * pad, h2), Image.AFFINE, (1, -t, -pad + t * h2 / 2.0, 0, 1, 0), resample=Image.BICUBIC)
+    if angle:
+        im = im.rotate(angle, resample=Image.BILINEAR, expand=True)
+    alq = round(alpha * 20) / 20
+    if alq < 1.0:
+        a = im.getchannel("A").point(lambda v: int(v * alq))
+        im = im.copy()
+        im.putalpha(a)
+    sprites.xform[kk] = im
+    return im
+
+
+def _sub_sprite(o, sprites, g, ch, rgb):
+    """字の差し替え（・、番号、打ち間違いの字）の画像。字の大きさ・書体・縁は元の字と同じ"""
+    info = g.get("sub")
+    if info is None:
+        return None
+    fpath, gsize, fill, stroke, sw, vflag = info
+    fill_hex = "#%02X%02X%02X" % tuple(rgb) if rgb is not None else fill
+    key = ("msub", ch, fpath, gsize, fill_hex, stroke, sw, vflag)
+    hit = sprites.xform.get(key)
+    if hit is not None:
+        return key, hit
+    try:
+        if vflag:
+            gg = sprites.glyph_v(ch, fpath, gsize, fill_hex, stroke, sw, 0.0)
+        else:
+            gg = sprites.glyph(ch, fpath, gsize, fill_hex, stroke, sw)
+    except Exception:
+        return None
+    sprites.xform[key] = gg[0]
+    return key, gg[0]
+
+
+def _poly_mask(size, polys, offset, inside):
+    """多角形（画面の座標）から 'L' のマスク。offset は画像の左上の画面座標。inside＝True なら多角形の内側が 255"""
+    w, h = size
+    m = Image.new("L", (w * 2, h * 2), 0 if inside else 255)
+    d = ImageDraw.Draw(m)
+    for pts in polys:
+        d.polygon([((x - offset[0]) * 2, (y - offset[1]) * 2) for x, y in pts], fill=255 if inside else 0)
+    return m.resize((w, h), Image.BILINEAR)
+
+
+def _draw_overlay(frame, o, outs, tl):
+    """線・長方形・円・多角形・カーソル（行の座標＝アンカーからの相対。傾き base_angle で回して画面へ）。超サンプリングで描いて縮め、アルファ合成する"""
+    prims = []
+    for _ph, _nm, out in outs:
+        prims += out.post
+        if out.cursor is not None:
+            x, y0, y1, col = out.cursor
+            w = max(2.0, o.size * 0.05)
+            prims.append(("rect", x, y0, w, y1 - y0, col, 1.0 if (int(tl * FPS) // 8) % 2 == 0 else 0.0))
+    if not prims:
+        return
+    ax, ay = o.anchor
+    rad = math.radians(o.base_angle)
+    ca, sa = math.cos(rad), math.sin(rad)
+
+    def S(x, y):
+        return ax + x * ca - y * sa, ay + x * sa + y * ca
+
+    W, H = frame.size
+    ov = Image.new("RGBA", (W * 1, H * 1), (0, 0, 0, 0))
+    # 全面の超サンプリングは重いので、描く範囲の箱だけ
+    pts_all = []
+    for pr in prims:
+        k = pr[0]
+        if k in ("line", "poly"):
+            pts_all += [S(x, y) for x, y in pr[1]]
+        elif k == "rect":
+            pts_all += [S(pr[1], pr[2]), S(pr[1] + pr[3], pr[2] + pr[4])]
+        elif k == "circle":
+            pts_all += [S(pr[1] - pr[3], pr[2] - pr[3]), S(pr[1] + pr[3], pr[2] + pr[3])]
+    if not pts_all:
+        return
+    pad = 12
+    x0 = int(max(min(p[0] for p in pts_all) - pad, 0))
+    y0 = int(max(min(p[1] for p in pts_all) - pad, 0))
+    x1 = int(min(max(p[0] for p in pts_all) + pad, W))
+    y1 = int(min(max(p[1] for p in pts_all) + pad, H))
+    if x1 <= x0 or y1 <= y0:
+        return
+    bw, bh = x1 - x0, y1 - y0
+    layer = Image.new("RGBA", (bw * SS, bh * SS), (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+
+    def P(x, y):
+        sx_, sy_ = S(x, y)
+        return ((sx_ - x0) * SS, (sy_ - y0) * SS)
+
+    for pr in prims:
+        k = pr[0]
+        if k == "line":
+            _, pts, col, wpx, a = pr
+            if a <= 0.01:
+                continue
+            q = [P(x, y) for x, y in pts]
+            wd = max(int(round(wpx * SS)), 1)
+            d.line(q, fill=tuple(col) + (int(255 * min(a, 1.0)),), width=wd, joint="curve")
+        elif k == "rect":
+            _, x, y, w, h, col, a = pr
+            if a <= 0.01:
+                continue
+            q = [P(x, y), P(x + w, y), P(x + w, y + h), P(x, y + h)]
+            d.polygon(q, fill=tuple(col) + (int(255 * min(a, 1.0)),))
+        elif k == "circle":
+            _, x, y, r, col, a = pr
+            if a <= 0.01:
+                continue
+            c = P(x, y)
+            rr_ = r * SS
+            d.ellipse([c[0] - rr_, c[1] - rr_, c[0] + rr_, c[1] + rr_], fill=tuple(col) + (int(255 * min(a, 1.0)),))
+        elif k == "poly":
+            _, pts, col, a = pr
+            if a <= 0.01:
+                continue
+            d.polygon([P(x, y) for x, y in pts], fill=tuple(col) + (int(255 * min(a, 1.0)),))
+    layer = layer.resize((bw, bh), Image.LANCZOS)
+    frame.paste(layer, (x0, y0), layer)
+
+
+def draw_motion(o, frame, tl, dur, sprites, dim, alpha_step):
+    """W6 の動きを持つカットの字を描く。戻り値なし（frame に貼る）"""
+    rt = o.mot
+    outs = rt.outs(tl, dur)
+    base_angle = o.base_angle
+    rad = math.radians(base_angle)
+    ca, sa = math.cos(rad), math.sin(rad)
+    ax, ay = o.anchor
+    mask = echo = None
+    windows = []
+    for _ph, _nm, out in outs:
+        if out.mask is not None:
+            mask = out.mask
+        if out.echo is not None:
+            echo = out.echo
+        if out.window is not None:
+            windows.append(out.window)
+    pal = rt.pal()
+
+    def render(eoff):
+        items = []
+        for gi, g in enumerate(o.glyphs):
+            dx, dy, scale, angle, alpha, ct, cr = o.glyph_state(g, tl, dur)
+            if dim != 1.0:
+                alpha *= dim
+            if alpha <= 0.02:
+                continue
+            ex = rt.extras(gi, outs)
+            gcx, gcy = o.glyph_center(g, scale, dx, dy)
+            if eoff is not None:
+                gcx += eoff[0] * ca - eoff[1] * sa
+                gcy += eoff[0] * sa + eoff[1] * ca
+                alpha *= eoff[2]
+            total = base_angle + angle + g["angle"]
+            key, img = g["key"], g["img"]
+            sx = sy = 1.0
+            skew = 0.0
+            tint = None
+            outline = False
+            clipx = clipy = None
+            if ex is not None:
+                sx, sy, skew = ex["sx"], ex["sy"], ex["skew"]
+                tint = ex["color"]
+                outline = ex["outline"]
+                clipx, clipy = ex["clipx"], ex["clipy"]
+                if ex["ch"] is not None:
+                    sub = _sub_sprite(o, sprites, g, ex["ch"], tint)
+                    if sub is not None:
+                        key, img = sub
+                        tint = None if ex["color"] is not None else tint
+            out_rgb = tint if tint is not None else pal["text"]
+            im = motion_image(sprites, key, img, sx * scale, sy * scale, skew, total, alpha, clipx, clipy, ct, cr, tuple(tint) if tint is not None else None,
+                              outline, tuple(out_rgb))
+            if im is None:
+                continue
+            px, py = int(gcx - im.size[0] / 2), int(gcy - im.size[1] / 2)
+            # 窓（行の座標の範囲。傾きの無い行では画面の軸と同じ）：窓の外を描かない
+            for axis, lo, hi in windows:
+                if axis == "x":
+                    a0, a1 = int(round(ax + lo)), int(round(ax + hi))
+                    c0, c1 = max(a0 - px, 0), min(a1 - px, im.size[0])
+                    if c1 <= c0:
+                        im = None
+                        break
+                    im = _crop_keep(im, (c0, 0, c1, im.size[1]))
+                else:
+                    a0, a1 = int(round(ay + lo)), int(round(ay + hi))
+                    c0, c1 = max(a0 - py, 0), min(a1 - py, im.size[1])
+                    if c1 <= c0:
+                        im = None
+                        break
+                    im = _crop_keep(im, (0, c0, im.size[0], c1))
+            if im is None:
+                continue
+            items.append((im, px, py))
+        return items
+
+    layers = [render(None)]
+    if echo is not None:
+        layers.append(render(echo))
+    allitems = [it for ly in layers for it in ly]
+    if not allitems:
+        _draw_overlay(frame, o, outs, tl)
+        return
+    if mask is None:
+        for im, px, py in allitems:
+            frame.paste(im, (px, py), im)
+    else:
+        x0 = min(px for _im, px, _py in allitems)
+        y0 = min(py for _im, _px, py in allitems)
+        x1 = max(px + im.size[0] for im, px, _py in allitems)
+        y1 = max(py + im.size[1] for im, _px, py in allitems)
+        layer = Image.new("RGBA", (x1 - x0, y1 - y0), (0, 0, 0, 0))
+        for im, px, py in allitems:
+            layer.alpha_composite(im, (px - x0, py - y0))
+        kind, polys = mask
+        scr = [[(ax + x * ca - y * sa, ay + x * sa + y * ca) for x, y in pts] for pts in polys]
+        m = _poly_mask(layer.size, scr, (x0, y0), inside=(kind == "keep"))
+        a = ImageChops.multiply(layer.getchannel("A"), m)
+        layer.putalpha(a)
+        frame.paste(layer, (x0, y0), layer)
+    _draw_overlay(frame, o, outs, tl)
+
+
+def _crop_keep(im, box):
+    """画像の大きさを変えずに、box の外を透明にする（位置が動かない）"""
+    out = Image.new("RGBA", im.size, (0, 0, 0, 0))
+    out.paste(im.crop(box), (box[0], box[1]))
+    return out

@@ -1,0 +1,18 @@
+{
+ "principle": "key_focus",
+ "name": "key_last",
+ "label": "一字残し",
+ "note": "全部が鍵の字へ折りたたまれ、その字が膨らんで薄れる",
+ "phase": "exit",
+ "dur": {
+  "k": 0.35,
+  "min": 0.4,
+  "max": 0.8
+ },
+ "params": {
+  "key_start": 0.45,
+  "swell": 1.8,
+  "others_frac": 0.45,
+  "lead": 0.2
+ }
+}

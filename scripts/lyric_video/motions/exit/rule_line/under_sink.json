@@ -1,0 +1,17 @@
+{
+ "principle": "rule_line",
+ "name": "under_sink",
+ "label": "下線へ沈む",
+ "note": "下線が引かれ、字がその線で切られながら沈み、線が引っ込む",
+ "phase": "exit",
+ "dur": {
+  "k": 0.35,
+  "min": 0.4,
+  "max": 0.8
+ },
+ "params": {
+  "style": "sink",
+  "line_em": 0.56,
+  "width_em": 0.07
+ }
+}

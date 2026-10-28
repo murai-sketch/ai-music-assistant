@@ -1,0 +1,17 @@
+{
+ "principle": "mask",
+ "name": "claw_reveal",
+ "label": "爪痕から",
+ "note": "斜めの4本の裂け目が行を横切って広がり、全体が現れる",
+ "phase": "enter",
+ "dur": {
+  "k": 0.36,
+  "min": 0.3,
+  "max": 0.7
+ },
+ "params": {
+  "bands": 4,
+  "pad_em": 0.3,
+  "slope": 0.55
+ }
+}

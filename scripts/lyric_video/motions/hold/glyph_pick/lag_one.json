@@ -1,0 +1,11 @@
+{
+ "principle": "glyph_pick",
+ "name": "lag_one",
+ "label": "遅れる一字",
+ "note": "行がそろって揺れるなか、1字だけ少し遅れてついてくる",
+ "phase": "hold",
+ "params": {
+  "mode": "lag",
+  "amp": 1.0
+ }
+}

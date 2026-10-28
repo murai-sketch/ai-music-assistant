@@ -1,0 +1,17 @@
+{
+ "principle": "glyph_sub",
+ "name": "to_index",
+ "label": "番号に変わる",
+ "note": "字が小さな通し番号に変わり、番号が薄れる",
+ "phase": "exit",
+ "dur": {
+  "k": 0.35,
+  "min": 0.4,
+  "max": 0.8
+ },
+ "params": {
+  "sub": "index",
+  "stagger": 0.4,
+  "small": 0.42
+ }
+}

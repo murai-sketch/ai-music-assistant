@@ -1,0 +1,17 @@
+{
+ "principle": "rule_line",
+ "name": "strike",
+ "label": "線で消す",
+ "note": "取り消し線が各行に引かれ、字が線に潰れ、線が引っ込む",
+ "phase": "exit",
+ "dur": {
+  "k": 0.35,
+  "min": 0.4,
+  "max": 0.8
+ },
+ "params": {
+  "style": "strike",
+  "line_em": 0.56,
+  "width_em": 0.07
+ }
+}

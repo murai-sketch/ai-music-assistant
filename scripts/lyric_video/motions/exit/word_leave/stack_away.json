@@ -1,0 +1,17 @@
+{
+ "principle": "word_leave",
+ "name": "stack_away",
+ "label": "積んで落とす",
+ "note": "語が跳ねて塔に積まれ、塔ごと画面の外へ落ちる",
+ "phase": "exit",
+ "dur": {
+  "k": 0.4,
+  "min": 0.45,
+  "max": 0.9
+ },
+ "min_cut": 0.9,
+ "params": {
+  "mode": "stack",
+  "tower_at": 0.62
+ }
+}

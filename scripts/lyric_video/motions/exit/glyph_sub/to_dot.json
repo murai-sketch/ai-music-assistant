@@ -1,0 +1,17 @@
+{
+ "principle": "glyph_sub",
+ "name": "to_dot",
+ "label": "点に戻る",
+ "note": "字が縮んで中黒（・）になり、瞬いて消える",
+ "phase": "exit",
+ "dur": {
+  "k": 0.35,
+  "min": 0.4,
+  "max": 0.8
+ },
+ "params": {
+  "sub": "dot",
+  "stagger": 0.4,
+  "small": 0.42
+ }
+}

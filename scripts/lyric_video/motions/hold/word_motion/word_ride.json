@@ -1,0 +1,11 @@
+{
+ "principle": "word_motion",
+ "name": "word_ride",
+ "label": "語の波乗り",
+ "note": "ゆっくりしたうねりが行を渡り、語が1つの固まりのまま、傾きながら乗る",
+ "phase": "hold",
+ "params": {
+  "mode": "ride",
+  "amp": 1.0
+ }
+}

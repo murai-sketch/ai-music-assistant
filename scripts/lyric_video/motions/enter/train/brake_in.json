@@ -1,0 +1,19 @@
+{
+ "principle": "train",
+ "name": "brake_in",
+ "label": "急ブレーキ",
+ "note": "行が急ブレーキで止まる：先頭が先に止まり、後ろが詰まって弾け戻る",
+ "phase": "enter",
+ "dur": {
+  "k": 0.4,
+  "min": 0.3,
+  "max": 0.8
+ },
+ "min_cut": 0.45,
+ "params": {
+  "mode": "brake",
+  "dist": 0.6,
+  "over": 2.1,
+  "stretch": 0.08
+ }
+}

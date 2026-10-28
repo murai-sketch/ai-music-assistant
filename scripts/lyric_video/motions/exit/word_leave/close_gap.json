@@ -1,0 +1,15 @@
+{
+ "principle": "word_leave",
+ "name": "close_gap",
+ "label": "詰めて消える",
+ "note": "語が両端から順に抜け、残りが詰めて中央へ寄り、最後の語が弾けて消える",
+ "phase": "exit",
+ "dur": {
+  "k": 0.35,
+  "min": 0.35,
+  "max": 0.8
+ },
+ "params": {
+  "mode": "close_gap"
+ }
+}

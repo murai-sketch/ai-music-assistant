@@ -1,0 +1,20 @@
+{
+ "principle": "word_land",
+ "name": "type_to_slam",
+ "label": "打鍵→拡大",
+ "note": "語ごとに、小さな字を打ち込むように1字ずつ出し、最後に元の大きさへ弾む",
+ "phase": "enter",
+ "dur": {
+  "k": 0.45,
+  "min": 0.32,
+  "max": 1.0
+ },
+ "min_cut": 0.55,
+ "params": {
+  "mode": "type",
+  "spread": 0.55,
+  "type_frac": 0.55,
+  "type_s": 0.42,
+  "back": 2.2
+ }
+}

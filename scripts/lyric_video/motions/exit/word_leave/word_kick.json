@@ -1,0 +1,17 @@
+{
+ "principle": "word_leave",
+ "name": "word_kick",
+ "label": "語ごと蹴り出し",
+ "note": "語が順に、上下交互に回りながら蹴り出される",
+ "phase": "exit",
+ "dur": {
+  "k": 0.32,
+  "min": 0.3,
+  "max": 0.75
+ },
+ "params": {
+  "mode": "kick",
+  "spread": 0.4,
+  "tumble": 70
+ }
+}

@@ -1,0 +1,12 @@
+{
+ "principle": "line_motion",
+ "name": "tick_shift",
+ "label": "刻みシフト",
+ "note": "行が拍ごとに秒針のように横へ刻む（ぱっと動いて、わずかに行き過ぎて、止まる）",
+ "phase": "hold",
+ "params": {
+  "mode": "tick",
+  "amp": 1.0,
+  "per": 0.5
+ }
+}

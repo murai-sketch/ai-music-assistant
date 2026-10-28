@@ -1,0 +1,19 @@
+{
+ "principle": "word_land",
+ "name": "hinge_drop",
+ "label": "蝶番おろし",
+ "note": "語が、下の角を蝶番にして立った状態から振り下ろされ、弾んで水平になる",
+ "phase": "enter",
+ "dur": {
+  "k": 0.45,
+  "min": 0.32,
+  "max": 1.0
+ },
+ "min_cut": 0.5,
+ "params": {
+  "mode": "hinge",
+  "spread": 0.5,
+  "hinge_deg": 88,
+  "alpha_k": 6
+ }
+}

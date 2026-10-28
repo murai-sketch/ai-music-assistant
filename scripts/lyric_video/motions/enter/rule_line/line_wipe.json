@@ -1,0 +1,17 @@
+{
+ "principle": "rule_line",
+ "name": "line_wipe",
+ "label": "行送りワイプ",
+ "note": "行ごとに順にワイプで現れ、差し色の線が先を走る",
+ "phase": "enter",
+ "dur": {
+  "k": 0.4,
+  "min": 0.4,
+  "max": 0.9
+ },
+ "params": {
+  "style": "wipe",
+  "line_em": 0.64,
+  "width_em": 0.05
+ }
+}

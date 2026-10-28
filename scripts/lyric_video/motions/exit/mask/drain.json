@@ -1,0 +1,17 @@
+{
+ "principle": "mask",
+ "name": "drain",
+ "label": "滴り落ちる",
+ "note": "字の中の墨の水位が下がり、下から滴が流れ出る",
+ "phase": "exit",
+ "dur": {
+  "k": 0.45,
+  "min": 0.5,
+  "max": 1.1
+ },
+ "min_cut": 0.8,
+ "params": {
+  "mode": "drain",
+  "drips": 2
+ }
+}

@@ -1,0 +1,11 @@
+{
+ "principle": "glyph_pick",
+ "name": "read_cursor",
+ "label": "読み送り",
+ "note": "読み取りのカーソルが行を進み、いまの字が差し色で少し持ち上がる",
+ "phase": "hold",
+ "params": {
+  "mode": "read_cursor",
+  "amp": 1.0
+ }
+}

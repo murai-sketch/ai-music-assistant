@@ -1,0 +1,17 @@
+{
+ "principle": "glyph_sub",
+ "name": "dot_grow",
+ "label": "点から字",
+ "note": "字が中黒（・）として弾み、字に変わる",
+ "phase": "enter",
+ "dur": {
+  "k": 0.4,
+  "min": 0.4,
+  "max": 0.9
+ },
+ "params": {
+  "sub": "dot",
+  "stagger": 0.5,
+  "small": 0.32
+ }
+}

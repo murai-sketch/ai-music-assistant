@@ -1,0 +1,15 @@
+{
+ "principle": "scheduled",
+ "name": "pulled_down",
+ "label": "引きずり込み",
+ "note": "字が順に下へ引きずり込まれる。最後の1字は粘って震える",
+ "phase": "exit",
+ "dur": {
+  "k": 0.4,
+  "min": 0.4,
+  "max": 0.9
+ },
+ "params": {
+  "mode": "pulled_down"
+ }
+}

@@ -16,7 +16,10 @@ CLOSERS = set("」』）〉》】〕］｝")
 NO_START = HANG | CLOSERS | SMALL_KANA | set("ー〜～…‥")   # 段の頭に置かない字
 NO_END = set("「『（〈《【〔［｛")                       # 段の末尾に置かない字
 TCY_MARKS = set("!?！？")
-ENTRANCES = ("cut", "karaoke", "mask", "fall", "float", "grow", "stagger", "scatter")   # 縦組みの行で使える入り（字ごとに動くもの）。direction の検査と描画の両方が見る
+import kinetic_motion as _km
+
+ENTRANCES = ("cut", "karaoke", "mask", "fall", "float", "grow", "stagger", "scatter") + tuple(
+    n for n in _km.design_names("enter") if _km.load_design("enter", n)["vertical"] == "same")   # 縦組みの行で使える入り（字ごとに動くもの。W6 の入りは、意匠が縦組みに掛けられるものだけ）。direction の検査と描画の両方が見る
 PARTICLES = set("をはがのにへでともや")             # 単語の時刻が無いとき、段の頭に来たら警告する助詞
 PITCH = 1.02            # 字の送り（字の大きさ × この値）
 COL_PITCH = 1.5         # 段の送り（字の大きさ × この値）

@@ -1,0 +1,11 @@
+{
+ "principle": "word_motion",
+ "name": "gap_breath",
+ "label": "語間の呼吸",
+ "note": "語と語のあいだが息をする。語そのものは動かない",
+ "phase": "hold",
+ "params": {
+  "mode": "breath",
+  "amp": 1.0
+ }
+}

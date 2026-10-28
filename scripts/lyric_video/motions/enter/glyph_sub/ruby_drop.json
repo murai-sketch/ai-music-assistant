@@ -1,0 +1,17 @@
+{
+ "principle": "glyph_sub",
+ "name": "ruby_drop",
+ "label": "ルビから",
+ "note": "字がルビの位置に小さく出て、持ち場へ落ちながら大きくなる",
+ "phase": "enter",
+ "dur": {
+  "k": 0.4,
+  "min": 0.4,
+  "max": 0.9
+ },
+ "params": {
+  "sub": "ruby",
+  "stagger": 0.45,
+  "small": 0.32
+ }
+}

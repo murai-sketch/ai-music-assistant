@@ -1,0 +1,17 @@
+{
+ "principle": "turn",
+ "name": "look_back",
+ "label": "一字残る",
+ "note": "行が一度に消えるが1字だけ残り、振り向いて消える",
+ "phase": "exit",
+ "dur": {
+  "k": 0.45,
+  "min": 0.55,
+  "max": 1.2
+ },
+ "min_cut": 1.0,
+ "params": {
+  "mode": "look_back",
+  "hold_frac": 0.55
+ }
+}

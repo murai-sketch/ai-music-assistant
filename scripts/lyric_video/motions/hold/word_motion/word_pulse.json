@@ -1,0 +1,12 @@
+{
+ "principle": "word_motion",
+ "name": "word_pulse",
+ "label": "語ごとの拍",
+ "note": "語が1つずつ、拍に合わせて膨らむ（行を順にめぐる）",
+ "phase": "hold",
+ "params": {
+  "mode": "pulse",
+  "amp": 1.0,
+  "per": 0.52
+ }
+}

@@ -1,0 +1,18 @@
+{
+ "principle": "window",
+ "name": "bracket_open",
+ "label": "括弧が開く",
+ "note": "「」が真ん中から左右に開き、間の行が現れる",
+ "phase": "enter",
+ "dur": {
+  "k": 0.4,
+  "min": 0.4,
+  "max": 0.9
+ },
+ "params": {
+  "mode": "brackets",
+  "pad_em": 0.12,
+  "open_start": 0.08,
+  "open_frac": 0.62
+ }
+}

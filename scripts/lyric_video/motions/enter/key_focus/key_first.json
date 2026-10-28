@@ -1,0 +1,18 @@
+{
+ "principle": "key_focus",
+ "name": "key_first",
+ "label": "キー字先行",
+ "note": "鍵の字が大きく先に着地し、ほかの字がそこから滑り出る",
+ "phase": "enter",
+ "dur": {
+  "k": 0.4,
+  "min": 0.4,
+  "max": 0.9
+ },
+ "params": {
+  "key_frac": 0.42,
+  "start": 0.3,
+  "span": 0.35,
+  "key_s": 2.1
+ }
+}

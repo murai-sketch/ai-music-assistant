@@ -1,0 +1,18 @@
+{
+ "principle": "scheduled",
+ "name": "uneasy",
+ "label": "間の悪い出現",
+ "note": "字が、不規則な長い間をあけて1つずつ、ぴくついて現れる",
+ "phase": "enter",
+ "dur": {
+  "k": 0.55,
+  "min": 0.5,
+  "max": 1.6
+ },
+ "min_cut": 0.9,
+ "params": {
+  "mode": "uneasy",
+  "span": 0.86,
+  "jitter_em": 0.18
+ }
+}

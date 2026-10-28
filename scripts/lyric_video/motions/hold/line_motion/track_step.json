@@ -1,0 +1,11 @@
+{
+ "principle": "line_motion",
+ "name": "track_step",
+ "label": "字間ステップ",
+ "note": "字間が決まった数段のあいだで、拍に合わせてぱっと切り替わる",
+ "phase": "hold",
+ "params": {
+  "mode": "track",
+  "amp": 1.0
+ }
+}

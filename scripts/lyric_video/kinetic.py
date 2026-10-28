@@ -52,6 +52,8 @@ import kinetic_parts
 import kinetic_points
 import kinetic_trans
 import kinetic_treat
+import kinetic_motion
+import kinetic_motion_rt
 import kinetic_vertical
 
 VIDEO_SIZE = (1080, 1920)
@@ -123,6 +125,19 @@ ENTRANCE_FRAMES = {
     "cut": 0,   # 動かない入り。開始の瞬間に全文が出る（開始より前は出ない）
     "karaoke": 4.5,   # 全文が 0.15 秒で未点灯の濃さまで出る。以後は字ごとの時刻で点灯（direction の曲だけ）
 }
+# W6 の入り（kinetic_motion）の名目の長さ（フレーム。カットの長さ 3 秒・6 字のとき）。実際の長さはカットの長さと字数で決まる（_entrance_frames_of）。
+# この表に入れるのは、登録表（kinetic_parts）の入りの名前と食い違わないため（verify）
+for _n in kinetic_motion.design_names("enter"):
+    ENTRANCE_FRAMES[_n] = round(kinetic_motion.phase_frames("enter", _n, 3.0, 6), 2)
+
+
+def _entrance_frames_of(name, dur, n_glyphs=6):
+    """入りにかける長さ（フレーム）。入りの長さの唯一の定義（glyph_state・保持の始まり・静止画の最初の時刻が使う）。W6 の入りはカットの長さ dur（秒）と字数で決まる"""
+    if kinetic_motion.is_motion("enter", name):
+        return kinetic_motion.phase_frames("enter", name, dur, n_glyphs)
+    return ENTRANCE_FRAMES.get(name, 6)
+
+
 # 踏み込み（direction の行の step: s／m／l。karaoke の行だけ）。入りの頭で字が dive px 上にあり、3 フレームで定位置を over px 越えて下がり、3 フレームで戻る。
 # 画面の寄り zoom は着地の 0.1 秒後から 0.12 秒で戻し、縦の揺れ shake px は 0.15 秒で消す。push は流れの線と粒を下へ押す量（px。0.4 秒で戻す。kinetic_points.push_offset）。
 # 拡大の衝撃（slam）は使わない。step の無い行は何も変わらない
@@ -515,6 +530,8 @@ def _exit_frames_of(name, dur):
     fall / drift はカットの長さ dur（秒）に応じて伸縮する"""
     if name == "swap":
         return 0
+    if kinetic_motion.is_motion("exit", name):
+        return kinetic_motion.phase_frames("exit", name, dur)
     sec = _exit_fade_sec(name)
     if sec is not None:
         return sec * FPS
@@ -951,6 +968,11 @@ def _readable(color, bg, fallback, gap=0.45):
     return fallback if abs(_luma(fallback) - bg_l) >= gap else color
 
 
+def smooth_step(x):
+    x = min(max(x, 0.0), 1.0)
+    return x * x * (3 - 2 * x)
+
+
 def _ease_out(p):
     p = min(max(p, 0.0), 1.0)
     return 1 - (1 - p) ** 3
@@ -1265,6 +1287,9 @@ class _Cut:
         """look: テーマの役を当てるカットだけ渡す（_look_context の結果）。None なら従来どおり"""
         self.cut = cut
         self.look_notes = []
+        self.mot = None                    # W6 の動き（kinetic_motion）を持つカットだけ、組んだ後に Runtime を置く
+        self.palette_bg = palette_bg       # W6 の動きの色の語彙（kinetic_motion_rt.Runtime.pal）が読む
+        self._look_sub = (look or {}).get("sub")
         if look is not None:
             look = dict(look, tracking=float(cut.get("tracking", look["tracking"])))   # 行ごとの字間の上書き
         self._shared = sprites
@@ -1620,7 +1645,7 @@ class _Cut:
                     mis.append(((draw_ch, font_path, gsize, mc, mc, gsw), mg[0]))
                 glyphs.append({
                     "key": key, "img": img, "cx": cx, "cy": cy, "order": order, "row": ri,
-                    "angle": angle, "mis": mis,
+                    "angle": angle, "mis": mis, "u": ch, "sub": (fpath, gsize, fill, stroke, gsw, bool(vt or vertical)),
                 })
                 if self.treats:
                     glyphs[-1]["flat"] = unit_first
@@ -1720,6 +1745,10 @@ class _Cut:
         self.echo = sprites.echo(echo_text, echo_color)
         if self.treats:
             self._finish_treat(cut, sprites, font_path, palette_bg)
+        if kinetic_motion_rt.uses_motion(cut):
+            # W6 の動き（kinetic_motion）：行の他の項目との組み合わせを検査し、動きの走らせ役を置く
+            kinetic_motion_rt.check_cut(cut, bool(vt or getattr(self, "_slots_vertical", False)), self.karaoke)
+            self.mot = kinetic_motion_rt.Runtime(self)
 
     # --- 字の加工（treat。kinetic_treat） ---
 
@@ -2061,7 +2090,8 @@ class _Cut:
                 if alt is not None:
                     alt = ((tkey, alt[0]), kinetic_layout.bake_tag(alt[1], tag["panel"], tag_rgb, off, size_t, pal, tag["seed"]))
                 cx, cy = ecx, ecy
-            gl = {"key": key, "img": img, "cx": cx, "cy": cy, "order": order, "row": sl["row"], "angle": sl.get("angle", 0.0) + wdeg, "mis": []}
+            gl = {"key": key, "img": img, "cx": cx, "cy": cy, "order": order, "row": sl["row"], "angle": sl.get("angle", 0.0) + wdeg, "mis": [],
+                  "u": ch, "sub": (font_path, gsz, fill, stroke, gsw, vflag)}
             if tflat is not None:
                 gl["flat"], gl["ch"], gl["gsize"], gl["sil"] = tflat, ch, gsz, sil_
             if look is not None and cut.get("accent_mode") == "glow":
@@ -2365,7 +2395,7 @@ class _Cut:
             cx = (k % 2 - 0.5) * cell
             cy = (k // 2 - 0.5) * cell
             glyphs.append({"key": (ch, font_path, gsize, fill, stroke_color, sw), "img": img,
-                           "cx": cx, "cy": cy, "order": k, "row": k // 2, "angle": 0, "mis": []})
+                           "cx": cx, "cy": cy, "order": k, "row": k // 2, "angle": 0, "mis": [], "u": ch, "sub": (font_path, gsize, fill, stroke_color, sw, False)})
         size = cell * 2 + 40
         ov = Image.new("RGBA", (size, size), (0, 0, 0, 0))
         d = ImageDraw.Draw(ov)
@@ -2424,7 +2454,7 @@ class _Cut:
         cut = self.cut
         motion = cut["entrance"]
         f = tl * FPS
-        E = ENTRANCE_FRAMES.get(motion, 6)
+        E = _entrance_frames_of(motion, dur, len(self.glyphs))
         dx = dy = 0.0
         scale = 1.0
         angle = 0.0
@@ -2609,6 +2639,8 @@ class _Cut:
         elif cut.get("exit") == "shatter" and remain < 10:
             q = 1 - max(remain, 0) / 10
             alpha *= 1 - q * q
+        elif kinetic_motion.is_motion("exit", exit_name):
+            pass     # W6 の退場：下の Runtime.combine が畳む
         elif cut.get("exit") in ("fall", "drift"):
             edx, edy, escale, eangle, ealpha = self._exit_state(cut["exit"], g, tl, dur)
             dx += edx
@@ -2622,6 +2654,9 @@ class _Cut:
             q = max(remain, 0) / EXIT_FRAMES
             alpha *= q
             scale *= _lerp(0.9, 1.0, q)
+        if self.mot is not None:
+            # W6 の動き（入り・保持・退場）を足す。hold＝False（止まっているかの判定）は保持の動きを足さない
+            return self.mot.combine(g["order"], g, (dx, dy, scale, angle, alpha, crop_top, crop_right), tl, dur, hold)
         return dx, dy, scale, angle, alpha, crop_top, crop_right
 
     def carry_dy(self, g, tl, dur):
@@ -2704,7 +2739,11 @@ class _Cut:
                 1 - 0.35 * e, 0.0, 1 - e * e)
 
     def _exit_fade(self, tl, dur):
-        """下敷き・重ね物を fall / drift に合わせて消すための不透明度（1 = そのまま）"""
+        """下敷き・重ね物を fall / drift に合わせて消すための不透明度（1 = そのまま）。W6 の退場は、退場の進み p に合わせて薄れる"""
+        if kinetic_motion.is_motion("exit", self.cut.get("exit")):
+            out_f = self._exit_frames(dur)
+            te = out_f - (dur - tl) * FPS
+            return 1.0 if te <= 0 else 1.0 - smooth_step(te / max(out_f, 1.0))
         if self.cut.get("exit") not in ("fall", "drift"):
             return 1.0
         out_f = self._exit_frames(dur)
@@ -2860,7 +2899,10 @@ class _Cut:
                 reveal_q = _ease_out(max(tl - rdelay_, 0.0) / rsec_)
             if cut.get("rule_in") and 0 <= tl < rdelay_ + rsec_:
                 self._draw_rule_in(frame, tl, dur, min(tl * FPS / RULE_FRAMES, 1.0), dim)
-        for g in self.glyphs:
+        if self.mot is not None:
+            # W6 の動きを持つカット：字は kinetic_motion_rt が描く（横伸縮・斜め・色・字の差し替え・窓などは通常の描き方に無い）
+            kinetic_motion_rt.draw_motion(self, frame, tl, dur, sprites, dim, alpha_step)
+        for g in (() if self.mot is not None else self.glyphs):
             dx, dy, scale, angle, alpha, crop_top, crop_right = self.glyph_state(g, tl, dur)
             if dim != 1.0:
                 alpha *= dim
@@ -4553,6 +4595,7 @@ class KineticRenderer:
         from look import LookError
 
         self.blank_frames = []
+        self.blank_motion_frames = []
         bad = []
         end = max(c["end"] for c in self.plan)
         firsts = {}
@@ -4570,6 +4613,11 @@ class KineticRenderer:
                 continue
             act = self._active(t)
             mx = max([self._cut_opacity(j, self._cut_time(j, t)) for j in act] + [0.0])
+            if mx < 0.02 and firsts.get(k) is None and any(
+                    self.cuts[j].mot is not None and self.cuts[j].mot.blank_ok(self._cut_time(j, t) - self.plan[j]["start"], self.plan[j]["end"] - self.plan[j]["start"])
+                    for j in act):
+                self.blank_motion_frames.append(t)       # W6 の動きが意図して空にしたフレーム（除く。look_report に数を出す）
+                continue
             if mx < 0.02 and firsts.get(k) is None:
                 prev = self.plan[idx - 1]["index"] if idx > 0 else None
                 bad.append((t, prev, self.plan[idx]["index"]))
@@ -4933,7 +4981,8 @@ class KineticRenderer:
                         dx, dy, sc, ang, _a, _ct, _cr = o.glyph_state(g, tl, dur, hold=False)
                         dy -= o.carry_dy(g, tl, dur)      # carry の一定の移動は「止まっている」の判定から除く（carry の無い行は 0.0）
                         if (abs(dx) > 1.0 or abs(dy) > 1.0 or abs(sc - 1.0) > 0.02 or abs(ang) > 1.0
-                                or o.glyph_opacity(g, tl, dur) < thr):
+                                or o.glyph_opacity(g, tl, dur) < thr
+                                or (o.mot is not None and not o.mot.at_rest(g["order"], tl, dur))):
                             ok = False
                             break
             if ok:
@@ -5303,7 +5352,7 @@ class KineticRenderer:
 
         def hold_start(c):
             # 保持が始まる時刻（入りが終わった後。立ち上がりは HOLD_RAMP_SEC かけて）
-            return c["start"] + ENTRANCE_FRAMES.get(c.get("entrance"), 6) / FPS
+            return c["start"] + _entrance_frames_of(c.get("entrance"), c["end"] - c["start"], len("".join(c["rows"]))) / FPS
 
         # つなぎのある境目は、前の行の退場と今の行の入りが置き換わって描かれる（_trans_prepare）。数えるのは描かれる振る舞い
         plan_eff = list(self.plan)
@@ -6305,7 +6354,7 @@ def render_stills(image_path, plan, beats, style, out_dir, cuts_per_sheet=8, bac
             d.text((6, r * thumb_h + 40), c["motion"][:7], font=label_font, fill=(200, 200, 200))
             d.text((6, r * thumb_h + 70), (c["layout"][:7] + ("+vt" if c.get("vertical_typeset") else "")), font=label_font, fill=(200, 200, 200))
             dur = c["end"] - c["start"]
-            first_frame = ENTRANCE_FRAMES.get(c["entrance"], 6) / FPS
+            first_frame = _entrance_frames_of(c["entrance"], dur, len("".join(c["rows"]))) / FPS
             for k, fr in enumerate(fractions):
                 t = c["start"] + max(dur * fr, 0 if fr else 0) + (min(first_frame * 0.5, dur * 0.2) if fr == 0 else 0)
                 if fr == 0:
