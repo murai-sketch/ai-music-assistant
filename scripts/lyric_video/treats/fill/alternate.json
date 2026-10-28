@@ -1,0 +1,21 @@
+{
+ "principle": "fill",
+ "name": "alternate",
+ "label": "交互の色",
+ "note": "1字おきに色を替える",
+ "scope": "line",
+ "white_ok": true,
+ "cost": "sprite",
+ "vertical": "same",
+ "mode": "alternate",
+ "colors": [
+  "text",
+  {
+   "mix": [
+    "bg",
+    "text",
+    0.7
+   ]
+  }
+ ]
+}

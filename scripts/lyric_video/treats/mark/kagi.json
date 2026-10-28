@@ -1,0 +1,17 @@
+{
+ "principle": "mark",
+ "name": "kagi",
+ "label": "かぎ括弧",
+ "note": "行の頭と尻にかぎ括弧",
+ "scope": "line",
+ "white_ok": true,
+ "cost": "draw",
+ "vertical": "none",
+ "tool": "enclose",
+ "shape": "kagi",
+ "px": "size*0.055",
+ "len": "size*0.5",
+ "pad": 40,
+ "color": "text",
+ "over_text": "never"
+}

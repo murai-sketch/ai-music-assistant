@@ -1,0 +1,24 @@
+{
+ "principle": "shadow",
+ "name": "stack",
+ "label": "段の影",
+ "note": "4段を離して重ねる（階段に見える）",
+ "scope": "line",
+ "white_ok": true,
+ "cost": "draw",
+ "vertical": "same",
+ "mode": "stack",
+ "steps": 4,
+ "dx": 0.65,
+ "dy": 0.75,
+ "step_px": 9,
+ "blur": 0,
+ "color": {
+  "mix": [
+   "bg",
+   "text",
+   0.42
+  ]
+ },
+ "alpha": 0.9
+}

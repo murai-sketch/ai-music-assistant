@@ -1,0 +1,23 @@
+{
+ "principle": "edge",
+ "name": "dotted",
+ "label": "点線の縁",
+ "note": "縁を点線にする",
+ "scope": "line",
+ "white_ok": true,
+ "min_stroke_px": 12,
+ "cost": "sprite",
+ "vertical": "same",
+ "judge": "縁そのものが途切れる（既定の刻み [10, 8] で、輪郭の 44% が地の色）。面が地の色なので輪郭が点線だけになる",
+ "lines": [
+  {
+   "px": "size*0.05",
+   "color": "text",
+   "dash": [
+    10,
+    8
+   ]
+  }
+ ],
+ "core": "bg"
+}

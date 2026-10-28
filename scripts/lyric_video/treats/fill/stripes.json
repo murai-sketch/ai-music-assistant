@@ -1,0 +1,16 @@
+{
+ "principle": "fill",
+ "name": "stripes",
+ "label": "縞",
+ "note": "字の面を縞に置き換える",
+ "scope": "line",
+ "white_ok": true,
+ "min_stroke_px": 12,
+ "cost": "sprite",
+ "vertical": "same",
+ "judge": "画素ごとの最小比は白地で 4.5:1 に届かない（周期の平均の5%点では足りる）",
+ "mode": "stripes",
+ "pitch": 6,
+ "duty": 0.78,
+ "deg": 90
+}

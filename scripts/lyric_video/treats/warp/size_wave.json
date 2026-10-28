@@ -1,0 +1,13 @@
+{
+ "principle": "warp",
+ "name": "size_wave",
+ "label": "大小の波",
+ "note": "大小が順に波打つ",
+ "scope": "line",
+ "white_ok": true,
+ "cost": "sprite",
+ "vertical": "none",
+ "per": "wave",
+ "amp": 0.2,
+ "period": 5.7
+}

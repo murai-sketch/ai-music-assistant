@@ -1,0 +1,16 @@
+{
+ "principle": "fill",
+ "name": "kasure",
+ "label": "かすれ",
+ "note": "雑音で字の中に穴を抜く（既存の ink: kasure の別名。読み字の上限 0.2）",
+ "scope": "line",
+ "white_ok": true,
+ "min_stroke_px": 12,
+ "min_size_px": 96,
+ "cost": "sprite",
+ "vertical": "same",
+ "judge": "周期のある塗りは、画素ごとでも周期の平均の5%点でも 4.5:1 に届かない（既に曲で使っている部品も同じ）",
+ "mode": "kasure",
+ "amount": 0.2,
+ "period": 8
+}

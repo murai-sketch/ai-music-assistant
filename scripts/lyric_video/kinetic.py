@@ -50,6 +50,7 @@ import kinetic_layout
 import kinetic_parts
 import kinetic_points
 import kinetic_trans
+import kinetic_treat
 import kinetic_vertical
 
 VIDEO_SIZE = (1080, 1920)
@@ -822,7 +823,7 @@ def plan_to_markdown(plan, header=None):
     sung = any("sung_end" in c for c in plan)
     voiced = any("voice" in c for c in plan)
     looked = any("font_role" in c for c in plan)
-    staged = any(k in c for c in plan for k in ("impact", "char_times", "karaoke_all_lit", "break_after", "marks", "counter", "solo", "vertical_typeset", "carry", "stack_group", "page_group", "row_lengths", "col_lengths", "hidden"))
+    staged = any(k in c for c in plan for k in ("impact", "char_times", "karaoke_all_lit", "break_after", "marks", "counter", "solo", "vertical_typeset", "carry", "stack_group", "page_group", "row_lengths", "col_lengths", "hidden", "treat"))
     head = "| # | 時間 | 強さ | 構図 | 動き | 背景 | カメラ | 装飾 | 質感 | 保持 | 退場 | フラッシュ | 背景処理 | 下敷き | 切替 |"
     rule = "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"
     if voiced:
@@ -880,6 +881,8 @@ def plan_to_markdown(plan, header=None):
                     bits.append("段の役 " + ",".join(f"段{k}:{v}" for k, v in sorted(c["row_roles"].items(), key=lambda kv: int(kv[0]))))
             if c.get("align_to_prev"):
                 bits.append("前の行の先頭字にそろえる")
+            if c.get("treat"):
+                bits.append("字の加工 " + "・".join(e["name"] + (f"@{e['at']}" if "at" in e else "") for e in c["treat"]))
             if c.get("row_lengths"):
                 bits.append("段の字数 " + ",".join(str(x) for x in c["row_lengths"]))
             if c.get("col_lengths"):
@@ -1070,20 +1073,38 @@ class _Sprites:
         self.base[key] = g
         return g
 
-    def inked(self, g, key, ink):
+    def inked(self, g, key, ink, salt=None):
         """読み字に質感（かすれ）を掛けた1字。g は glyph・glyph_v の返り値（画像, l, t, 送り）、key はその字のキー。
         字の画像の不透明度（縁を含む）のインクを抜く。雑音は (字・画像の大きさ) で固定（色・時間は含まない）。
-        既存の glyph のキーは変えない（ink の指定が無い行はここを通らない）。戻り値は (g, key) と同じ形"""
-        ikey = ("ink", key, ink["mode"], ink.get("amount"))
+        既存の glyph のキーは変えない（ink の指定が無い行はここを通らない）。戻り値は (g, key) と同じ形。
+        treat の fill（kinetic_treat）は ink のモードを増やす形：縞・斜線・階調は不透明度だけ（ink_alpha）、上下二色・交互の色は色も替える（ink_rgba）。
+        salt：g が元の字のスプライトから加工されている（平体・斜体など）ときの署名。キャッシュの鍵に入れる。
+        direction の ink（mode と amount だけ）は今までの鍵のまま"""
+        simple = set(ink) <= {"mode", "amount"} and salt is None
+        ikey = ("ink", key, ink["mode"], ink.get("amount")) if simple else ("ink", key, tuple(sorted(ink.items())), salt)
         hit = self.base.get(ikey)
         if hit is None:
             img = g[0]
-            a = kinetic_points.ink_alpha(img.getchannel("A"), ink, (str(key[1] if key[0] == "v" else key[0]), img.size[0], img.size[1], 0))
-            im2 = img.copy()
-            im2.putalpha(a)
+            nk = (str(key[1] if key[0] == "v" else key[0]), img.size[0], img.size[1], 0)
+            if ink["mode"] in kinetic_points.FILL_RGBA_MODES:
+                im2 = kinetic_points.ink_rgba(img, ink, nk)
+            else:
+                a = kinetic_points.ink_alpha(img.getchannel("A"), ink, nk)
+                im2 = img.copy()
+                im2.putalpha(a)
             hit = (im2, g[1], g[2], g[3])
             self.base[ikey] = hit
         return hit, ikey
+
+    def treated(self, g, key, sig, build):
+        """字の加工（edge・fill・warp）を焼いた1字。キャッシュは base（元の字のキー＋意匠の署名）。build(g) は ((画像, l, t, 送り), 形) を返す
+        （形＝影の元になる穴のない字の形。L）。戻り値 (g, 新しいキー, 形)"""
+        tkey = ("treat", sig, key)
+        hit = self.base.get(tkey)
+        if hit is None:
+            hit = build(g)
+            self.base[tkey] = hit
+        return hit[0], tkey, hit[1]
 
     def outlined(self, ch, font_path, size, fill, outline):
         """太い外側の縁取り＋文字色の細い縁取り（細い書体を太く見せる）。"""
@@ -1238,6 +1259,31 @@ class _Cut:
             colors = (text_color, stroke_color, accent)
         emphasis = bool(cut.get("emphasis"))
         neon = cut.get("entrance") == "neon"
+        # 字の加工（treat。direction で名指しした行だけ。kinetic_treat）。無い行は何も変わらない
+        self.treats = kinetic_treat.resolve(cut.get("treat")) if cut.get("treat") else []
+        self.t_edge, self.t_shadow, self.t_fill, self.t_mark, self.t_warp = (kinetic_treat.pick(self.treats, pr_) for pr_ in kinetic_treat.PRINCIPLES)
+        self.treat_layers = []            # mark の層（字の下 under／字の上 over。kinetic_layout の層の仕組み）
+        self.treat_ext = (0.0, 0.0, 0.0, 0.0)     # shadow・mark・warp が字の外へ出す量（左, 上, 右, 下）。縁（edge）は画像に焼くので _bounds に入る
+        self.treat_info = None
+        self.bouten_spec = None
+        self.t_invert = set()
+        self._sils = {}
+        self._key_flats = set()
+        self.tpal = None
+        if self.treats:
+            if cut.get("profile_kids") or neon:
+                raise RuntimeError(f"行{cut['index']}: 字の加工（treat）は子ども向けの書体・neon の入りには掛けません")
+            self.tpal = kinetic_treat.make_pal(text_color, palette_bg if palette_bg is not None else stroke_color, accent, stroke_color,
+                                               (look or {}).get("sub"))
+            if self.t_mark is not None and self.t_mark["name"] == "bouten":
+                self.bouten_spec = self.t_mark["d"]
+            if self.t_warp is not None and look is None:
+                raise RuntimeError(f"行{cut['index']}: 字の変形（warp）はテーマ付きの道（役の書体で幅を決める）だけに掛けます")
+            if ((self.t_warp is not None or (self.t_mark is not None and self.t_mark["name"] != "bouten"))
+                    and cut["layout"] not in ("center", "left", "right", "diagonal")):
+                from look import LookError
+                raise LookError(f"行{cut['index']}: 字の加工 {', '.join(r_['full'] for r_ in self.treats if r_['principle'] in ('warp', 'mark'))} は"
+                                   f" 構図 center・left・right・diagonal の行だけに掛けます（この行は {cut['layout']}。direction で layout を書いてください）")
         self.overlay = None
         # karaoke（歌い進みの点灯）。未点灯の濃さは配色の組の指定が先、無ければ direction の karaoke
         self.karaoke = cut.get("entrance") == "karaoke" and look is not None
@@ -1348,7 +1394,13 @@ class _Cut:
             if kids_style or neon:
                 raise RuntimeError(f"行{cut['index']}: 読み字の ink は子ども向けの書体・neon の入りには掛けません")
 
-        def make_glyph(draw_ch, fpath, gsize, fill, stroke, sw, vert=None):
+        def make_glyph(draw_ch, fpath, gsize, fill, stroke, sw, vert=None, flat=None, wp=None):
+            g_, k_ = base_glyph(draw_ch, fpath, gsize, fill, stroke, sw, vert)
+            if flat is None or not self.treats:
+                return g_, k_
+            return self._treat_sprite(sprites, g_, k_, draw_ch, gsize, flat, wp)
+
+        def base_glyph(draw_ch, fpath, gsize, fill, stroke, sw, vert=None):
             use_v = vt if vert is None else vert      # 構図の原理は、1字ごとに縦組みの字形かを決める（既定は行の縦組みと同じ）
             if self.read_ink:
                 if gsize < kinetic_points.READ_INK_MIN_PX:
@@ -1371,6 +1423,8 @@ class _Cut:
 
         # 段ごとに、最後の段（またはHookの末尾2文字）をアクセント色にする
         cut_accent_idx = set(cut.get("accent_idx") or [])
+        if self.treats:
+            self._setup_treat_flats(cut, rows, cut_accent_idx)
         glyphs = []
         order = 0
         flat_i = 0
@@ -1396,7 +1450,14 @@ class _Cut:
                     if emphasis and not kinetic_fx._is_kanji(ch):
                         return int(rsize * 0.66)
                     return rsize
-                row_w = sum(sprites.fonts.get(font_path, csize(ch)).getlength(ch) for ch in row)
+                if self.t_warp is not None:
+                    # 字の変形（warp）：字ごとの大きさ・横幅の倍率。幅の見積もり（_fit_look_rows）と同じ関数（kinetic_treat.warp_params・warp_gsize）で決める
+                    wrow = [kinetic_treat.warp_params(self.t_warp["d"], flat_i + k_, ch_, rsize) for k_, ch_ in enumerate(row)]
+                    row_w = sum(sprites.fonts.get(font_path, kinetic_treat.warp_gsize(rsize, w_["k"])).getlength(ch) * w_["sx"]
+                                for ch, w_ in zip(row, wrow))
+                else:
+                    wrow = None
+                    row_w = sum(sprites.fonts.get(font_path, csize(ch)).getlength(ch) for ch in row)
                 if look is not None:
                     row_w += look["tracking"] * rsize * (len(row) - 1)
                 row_w += 0.5 * rsize * len(row_gap_idx)      # 段の中の全角スペース（0.5字。row_lengths。T35 U11）
@@ -1433,17 +1494,28 @@ class _Cut:
                 if is_accent and palette_bg is not None and _hex(accent) == _hex(stroke_color):
                     stroke = text_color
                 draw_ch = ch if vt else VERTICAL_MAP.get(ch, ch) if vertical else ch
-                gsize = rsize if vertical else csize(ch)
+                wp = wrow[ci0] if (self.t_warp is not None and not (vt or vertical)) else None
+                gsize = rsize if vertical else (kinetic_treat.warp_gsize(rsize, wp["k"]) if wp is not None else csize(ch))
                 gsw = max(gsize // 24, 3) if palette_bg is None else max(gsize // 40, 2)
                 if look is not None:
                     stroke, gsw = self._look_stroke(look, cut, gsize, fill, accent, palette_bg)
+                tflat = unit_first if self.treats else None
+                if tflat is not None:
+                    if tflat in self.t_invert:
+                        fill = self.tpal["bg"]       # 反転する字（mark/reverse・mark/spot）：地の色で描く
+                        if look is not None:
+                            stroke, gsw = self._look_stroke(look, cut, gsize, fill, accent, palette_bg)
+                    if self.t_edge is not None and self._treat_on(self.t_edge, tflat, ch):
+                        stroke, gsw = fill, 0         # edge を名指しした字：縁は edge が決める（_look_stroke の自動は掛けない）
                 fpath = ((look or {}).get("row_fonts") or {}).get(ri, font_path)
-                g, key = make_glyph(draw_ch, fpath, gsize, fill, stroke, gsw)
+                g, key = make_glyph(draw_ch, fpath, gsize, fill, stroke, gsw, flat=tflat, wp=wp)
                 alt = None
                 if self.karaoke and is_accent:
                     # 差し色の字は、未点灯のあいだ本文色で描くので、本文色のスプライトも持つ（点灯の 3 フレームで入れ替える）
                     st2, gsw2 = self._look_stroke(look, cut, gsize, text_color, accent, palette_bg)
-                    alt_g, alt_key = make_glyph(draw_ch, fpath, gsize, text_color, st2, gsw2)
+                    if tflat is not None and self.t_edge is not None and self._treat_on(self.t_edge, tflat, ch):
+                        st2, gsw2 = text_color, 0
+                    alt_g, alt_key = make_glyph(draw_ch, fpath, gsize, text_color, st2, gsw2, flat=tflat, wp=wp)
                     alt = (alt_key, alt_g[0])
                 img, l, t, adv = g
                 w, h = img.size
@@ -1458,10 +1530,12 @@ class _Cut:
                     angle = 0
                 else:
                     drop = (rsize - gsize) * 0.78
+                    if wp is not None and self.t_warp["name"] != "emphasis":
+                        drop = 0.0                    # 変形の意匠は字の枠の上端をそろえる（見本と同じ）。emphasis だけは既存の仮名の落とし方
                     cx = x + l + w / 2
-                    cy = y0 + t + h / 2 + drop
+                    cy = y0 + t + h / 2 + drop + (wp["dy"] if wp is not None else 0.0)
                     x += adv + (look["tracking"] * gsize if look is not None else 0)
-                    angle = 0
+                    angle = wp["deg"] if wp is not None else 0
                     if arc_r:
                         # 行の中心からの距離を角度に読み替え、円周上へ。文字も接線の向きに傾ける
                         # （cx は行の中心が 0。ここに row_w/2 を足すと行ごと片側へ寄る）
@@ -1477,6 +1551,11 @@ class _Cut:
                     "key": key, "img": img, "cx": cx, "cy": cy, "order": order, "row": ri,
                     "angle": angle, "mis": mis,
                 })
+                if self.treats:
+                    glyphs[-1]["flat"] = unit_first
+                    glyphs[-1]["ch"] = ch
+                    glyphs[-1]["sil"] = self._sils.get(key)
+                    glyphs[-1]["gsize"] = gsize
                 if vt:
                     glyphs[-1]["ct"] = unit_first + len(ch) - 1   # karaoke の点灯は、縦中横の2字のうち遅いほうの時刻
                 if alt is not None:
@@ -1542,6 +1621,10 @@ class _Cut:
         if self.glyphs:
             # 画面の上下からはみ出さないよう、文字の中心位置を戻す
             _x0, y0, _x1, y1 = self._bounds()
+            if self.treats:
+                # 影・mark・変形が字の外へ出る分も上下の余白に入れる（edge は画像に焼いてあるので _bounds に入っている）
+                self.treat_ext = kinetic_treat.extent([r_ for r_ in self.treats if r_["principle"] != "edge"], self.size)
+                y0, y1 = y0 - self.treat_ext[1], y1 + self.treat_ext[3]
             ax, ay = self.anchor
             margin = VERTICAL_MARGIN
             if ay + y0 < margin:
@@ -1562,6 +1645,175 @@ class _Cut:
         echo_text = max(rows, key=len)
         echo_color = _hex(text_color) if palette_bg is not None else (255, 255, 255)
         self.echo = sprites.echo(echo_text, echo_color)
+        if self.treats:
+            self._finish_treat(cut, sprites, font_path, palette_bg)
+
+    # --- 字の加工（treat。kinetic_treat） ---
+
+    def _setup_treat_flats(self, cut, rows, key_flats):
+        """字の位置（0 始まり）の集合：鍵の字・mark の at が指す字・地の色に反転する字。at が字数を超えるときは止める"""
+        n_chars = sum(len(r) for r in rows)
+        self._key_flats = set(key_flats)
+        at_flats = set()
+        for r in self.treats:
+            if r["at"] == "key":
+                at_flats |= self._key_flats
+            elif r["at"] is not None:
+                if r["at"] > n_chars:
+                    from look import LookError
+                    raise LookError(f"行{cut['index']}: treat '{r['full']}' の at {r['at']} が字数（{n_chars}）を超えています")
+                at_flats.add(r["at"] - 1)
+        self._at_flats = at_flats
+        if self.t_mark is not None:
+            self.t_invert = kinetic_treat.mark_invert_flats(self.t_mark["d"], range(n_chars), at_flats)
+
+    def _treat_on(self, ent, flat, ch):
+        return kinetic_treat.scope_on(ent["d"], ent["at"], flat, ch, self._key_flats)
+
+    def _treat_sprite(self, sprites, g, key, ch, gsize, flat, wp):
+        """字のスプライトに warp の画の変形・fill・edge を焼く（この順。キャッシュは _Sprites.base）。何も掛からない字は元のまま。戻り値 (g, 新しいキー)。
+        fill は ink のモードを増やす形で _Sprites.inked が掛け、edge は fill を掛ける前の形（sil）の外に縁を重ねる"""
+        tp = self.tpal
+        we, fi, ed = self.t_warp, self.t_fill, self.t_edge
+        warp_px = we is not None and wp is not None and (wp["sx"] != 1.0 or wp["sy"] != 1.0 or wp["shear"] != 0.0 or wp["cut"] is not None)
+        fill_on = fi is not None and self._treat_on(fi, flat, ch)
+        edge_on = ed is not None and self._treat_on(ed, flat, ch)
+        if fill_on and gsize < fi["d"]["min_size_px"]:
+            from look import LookError
+            raise LookError(f"行{self.cut['index']}: treat '{fi['full']}' は字 {fi['d']['min_size_px']}px 以上だけです（この行は {gsize}px）。小さい字に掛けると読めない")
+        if not (warp_px or fill_on or edge_on):
+            return g, key
+        wsig = (wp["sx"], wp["sy"], wp["shear"], wp["cut"]) if warp_px else None
+        ink = kinetic_treat.fill_ink(fi["d"], tp, flat % 2) if fill_on else None
+        sig = (wsig, None if ink is None else tuple(sorted(ink.items())), ed["full"] if edge_on else None,
+               tuple(sorted(tp.items())) if (edge_on or fill_on) else None, gsize)
+
+        def build(g0):
+            gg = g0
+            if warp_px:
+                gg = kinetic_treat.warp_sprite(gg[0], gg[1], gg[2], gg[3], wp)
+            sil = gg[0].getchannel("A")
+            if fill_on:
+                gg, _ik = sprites.inked(gg, key, ink, salt=wsig)
+            if edge_on:
+                img, sil, pad = kinetic_treat.bake_edge(gg[0], sil, ed["d"], tp, gsize)
+                gg = (img, gg[1] - pad, gg[2] - pad, gg[3])
+            return gg, sil
+
+        g2, tkey, sil = sprites.treated(g, key, sig, build)
+        self._sils[tkey] = sil
+        return g2, tkey
+
+    def _finish_treat(self, cut, sprites, font_path, palette_bg):
+        """字の置き場が決まった後の仕上げ：mark の層を組み、字に被らない意匠は被りを検査し（止める）、要判定の材料（treat_info）を集める"""
+        notes = []
+        tp = self.tpal
+        info = {"names": [r["full"] for r in self.treats], "notes": notes, "overlap": {}, "stroke_px": None, "judge": []}
+        for r in self.treats:
+            if r["d"].get("judge"):
+                info["judge"].append((r["full"], r["d"]["judge"]))
+        bgc = kinetic_treat.color("bg", tp)
+        light = kinetic_treat.is_light(bgc)
+        if self.glyphs:
+            first = self.glyphs[0]
+            fnt = sprites.fonts.get(font_path, int(first.get("gsize", self.size)))
+            info["stroke_px"] = kinetic_treat.stroke_px_of(fnt, int(first.get("gsize", self.size)))
+            for r in self.treats:
+                need = r["d"]["min_stroke_px"]
+                if need and info["stroke_px"] < need:
+                    notes.append(f"{r['full']}: 字の線幅の目安 {info['stroke_px']:.0f}px が {need}px 未満（要判定。書体を選ぶ意匠）")
+        for r in self.treats:
+            if r["d"]["white_ok"] == "partial" and palette_bg is not None:
+                notes.append(f"{r['full']}: 地が単色の行では縁が見えない（背景が絵の行だけで意味がある。要判定）")
+        if self.t_mark is not None and self.t_mark["d"].get("tool") == "band":
+            d = self.t_mark["d"]
+            spec = d["color_light"] if (light and "color_light" in d) else d.get("color", "text")
+            band = kinetic_treat.color(spec, tp)
+            txt = kinetic_treat.color(tp["bg"] if d.get("invert_text") else "text", tp)
+            info["band"] = (kinetic_treat.contrast(txt, band), kinetic_treat.contrast(band, bgc))
+            if d.get("under", True):
+                if info["band"][0] < 4.5 or info["band"][1] < 3.0:
+                    notes.append(f"{self.t_mark['full']}: 帯と字の比 {info['band'][0]:.2f}・帯と地の比 {info['band'][1]:.2f}（窓 4.5 / 3.0 に届かない。要判定。控えは mark/reverse）")
+        self.treat_info = info
+        if self.t_mark is not None and self.t_mark["name"] != "bouten":
+            d = self.t_mark["d"]
+            mc = kinetic_treat.MarkCtx(
+                cut["index"], [{"flat": g["flat"], "ch": g["ch"], "cx": g["cx"], "cy": g["cy"], "w": g["img"].width, "h": g["img"].height, "row": g["row"]}
+                               for g in self.glyphs], self.n_rows, self.size, tp, self.anchor, lambda sz: sprites.fonts.get(font_path, sz),
+                self._key_flats, self._at_flats)
+            mark_d = dict(d)
+            if light and "color_light" in d:
+                mark_d["color"] = d["color_light"]
+            layers = kinetic_treat.mark_layers(mark_d, self.t_mark["name"], mc)
+            for L in layers:
+                L["cx"], L["cy"] = (L["x0"] + L["x1"]) / 2, (L["y0"] + L["y1"]) / 2
+                L["w"], L["h"] = L["x1"] - L["x0"], L["y1"] - L["y0"]
+            self.treat_layers = layers
+            if d.get("over_text", "never") == "never":
+                n = self._treat_overlap([L for L in layers if L["z"] == "over"])
+                info["overlap"][self.t_mark["full"]] = n
+                if n:
+                    from look import LookError
+                    raise LookError(f"行{cut['index']}: treat '{self.t_mark['full']}' の線・面が読み字に {n} 画素被ります（字の外接矩形の外に出す規則）。"
+                                    f"pad を見直すか、別の意匠にしてください")
+            elif d.get("over_text") == "report":
+                info["overlap"][self.t_mark["full"]] = self._treat_overlap([L for L in layers if L["z"] == "over"])
+                if info["overlap"][self.t_mark["full"]]:
+                    notes.append(f"{self.t_mark['full']}: 線・面が読み字に {info['overlap'][self.t_mark['full']]} 画素被る（要判定）")
+
+    def _treat_overlap(self, layers):
+        """over の層（字の上に描く線・面）が、静止した位置の字の画素に重なる数（不透明度 0.3 超どうしの画素）"""
+        if not layers or not self.glyphs:
+            return 0
+        n = 0
+        x0 = int(math.floor(min(min(L["cx"] - L["w"] / 2 for L in layers), min(g["cx"] - g["img"].width / 2 for g in self.glyphs)))) - 8
+        y0 = int(math.floor(min(min(L["cy"] - L["h"] / 2 for L in layers), min(g["cy"] - g["img"].height / 2 for g in self.glyphs)))) - 8
+        x1 = int(math.ceil(max(max(L["cx"] + L["w"] / 2 for L in layers), max(g["cx"] + g["img"].width / 2 for g in self.glyphs)))) + 8
+        y1 = int(math.ceil(max(max(L["cy"] + L["h"] / 2 for L in layers), max(g["cy"] + g["img"].height / 2 for g in self.glyphs)))) + 8
+        W_, H_ = x1 - x0, y1 - y0
+        txt = np.zeros((H_, W_), dtype=bool)
+        for g in self.glyphs:
+            a = np.asarray(g["img"].getchannel("A")) > 76
+            gx, gy = int(round(g["cx"] - g["img"].width / 2)) - x0, int(round(g["cy"] - g["img"].height / 2)) - y0
+            txt[gy:gy + a.shape[0], gx:gx + a.shape[1]] |= a
+        for L in layers:
+            img, _m = kinetic_layout.layer_image(L)
+            a = np.asarray(img.getchannel("A")) > 76
+            lx, ly = int(round(L["cx"] - img.width / 2)) - x0, int(round(L["cy"] - img.height / 2)) - y0
+            sub = txt[max(ly, 0):ly + a.shape[0], max(lx, 0):lx + a.shape[1]]
+            a2 = a[max(-ly, 0):max(-ly, 0) + sub.shape[0], max(-lx, 0):max(-lx, 0) + sub.shape[1]]
+            n += int((sub & a2).sum())
+        return n
+
+    def _treat_shadow_img(self, g):
+        ent = self.t_shadow
+        k = ("t", ent["full"], g["key"])
+        im = self._shadows.get(k)
+        if im is None:
+            sil = g.get("sil") or g["img"].getchannel("A")
+            im = kinetic_treat.bake_shadow(g["img"], sil, ent["d"], self.tpal, g.get("gsize", self.size), key=(g.get("ch", ""), self.cut["index"]))
+            self._shadows[k] = im
+        return im
+
+    def _draw_treat_shadow(self, frame, tl, dur, sprites, dim):
+        """字の影（treat の shadow）：全部の字の影を先に描いてから字本体を上に描く（隣の字に影がかぶらない）。字ごとに焼いた画像を字と同じ変形で1回貼る"""
+        cut = self.cut
+        ent = self.t_shadow
+        for g in self.glyphs:
+            dx, dy, scale, angle, alpha, crop_top, crop_right = self.glyph_state(g, tl, dur)
+            alpha *= dim
+            if alpha <= 0.02 or cut["entrance"] == "mask":
+                continue
+            if self.karaoke:
+                alpha *= max(self.karaoke_parts(g, tl))
+                if alpha <= 0.02:
+                    continue
+            im = sprites.transformed(("tshadow", ent["full"], g["key"]), self._treat_shadow_img(g), scale, self.base_angle + angle + g["angle"],
+                                     alpha, crop_top, crop_right)
+            if im is None:
+                continue
+            gcx, gcy = self.glyph_center(g, scale, dx, dy)
+            frame.paste(im, (int(gcx - im.size[0] / 2), int(gcy - im.size[1] / 2)), im)
 
     def _arrange_layout(self, cut, rows, look, vt, sprites, make_glyph, font_path, colors, palette_bg, level, latin, cut_accent_idx, neon, kids_style):
         """構図の原理（kinetic_layout）の行。字の置き場と面を原理が決め、ここで字の画像を作って glyphs にする。
@@ -1742,6 +1994,11 @@ class _Cut:
         budget = look["text_width"] - 2 * self._look_stroke_extra(look, cut)
         cap = int(cut.get("max_px") or look["max_px"])
         min_px = int(cut.get("min_px") or look["min_px"])
+        if self.t_warp is not None:
+            # 変形の後も字の下限を割らない：いちばん小さくなる字（k 倍）が下限になる行の大きさを下限にする
+            ks = [kinetic_treat.warp_params(self.t_warp["d"], f_, ch_, 100)["k"] for f_, ch_ in enumerate("".join(rows))]
+            if ks and min(ks) < 1.0:
+                min_px = int(math.ceil(min_px / min(ks)))
         layout = cut["layout"]
         strict = bool(look.get("strict"))
         SIDE = SIDE_MARGIN
@@ -1761,11 +2018,28 @@ class _Cut:
             budget = min(budget, usable_w)
 
         row_gaps = cut.get("row_gaps")
+        # 字の加工（treat）：変形（warp）は字ごとの大きさ・横幅の倍率を幅に入れる（字を組む所と同じ kinetic_treat.warp_params・warp_gsize）。
+        # 縁・影・mark が字の外へ出る分は、左右の大きいほうを両側に足す（行の幅）。上下は高さの検査に足す。加工の無い行は 0（今までと同じ）
+        warp_d = self.t_warp["d"] if self.t_warp is not None else None
+        flat0 = {"rows": [0]}
+
+        def treat_x(s):
+            return max(kinetic_treat.extent(self.treats, s)[0::2]) if self.treats else 0.0
+
+        def treat_y(s):
+            return sum(kinetic_treat.extent(self.treats, s)[1::2]) if self.treats else 0.0
 
         def width(row, s, ri=None):
             f = fonts.get(font, s)
             extra = 0.5 * s * len(row_gaps[ri]) if (row_gaps and ri is not None and ri < len(row_gaps)) else 0.0   # 段の中の全角スペース（0.5字。T35 U11）
-            return sum(f.getlength(ch) for ch in row) + track * s * (len(row) - 1) + extra
+            if warp_d is not None:
+                f0 = flat0["rows"][ri] if ri is not None else 0
+                tot = 0.0
+                for k_, ch in enumerate(row):
+                    p_ = kinetic_treat.warp_params(warp_d, f0 + k_, ch, s)
+                    tot += fonts.get(font, kinetic_treat.warp_gsize(s, p_["k"])).getlength(ch) * p_["sx"]
+                return tot + track * s * (len(row) - 1) + extra + 2 * treat_x(s)
+            return sum(f.getlength(ch) for ch in row) + track * s * (len(row) - 1) + extra + (2 * treat_x(s) if self.treats else 0.0)
 
         def row_budget(ri):
             if layout not in ("left", "right"):
@@ -1787,6 +2061,7 @@ class _Cut:
             return lo
 
         def fit(rs):
+            flat0["rows"] = [sum(len(r_) for r_ in rs[:i_]) for i_ in range(len(rs))]
             size = min(fit_row(r, i) for i, r in enumerate(rs))
             if layout == "diagonal":
                 # 回転（-8°）後の外接矩形の幅が収まるまで下げる
@@ -1811,7 +2086,7 @@ class _Cut:
                 if len(cand) == len(rows):
                     continue
                 s_c = fit(cand)
-                if len(cand) * s_c * look["leading"] > usable_h:
+                if len(cand) * s_c * look["leading"] + treat_y(s_c) > usable_h:
                     break   # これ以上段を増やすと画面の高さに収まらない
                 if best is None or s_c > best[1]:
                     best = (cand, s_c)
@@ -1828,7 +2103,7 @@ class _Cut:
                                 f"break_after・max_px・min_px を見直してください。黙って縮めず止めました")
             else:
                 notes.append(f"行{cut['index']}: 段を増やしても下限 {min_px}px を割る（{size}px で描く）【要確認】")
-        if strict and len(rows) * size * look["leading"] > usable_h:
+        if strict and len(rows) * size * look["leading"] + treat_y(size) > usable_h:
             raise LookError(f"行{cut['index']}: {len(rows)}段 × {size}px で、画面の高さ（上下の余白 70px と、寄り・揺れの分を除く）に収まりません。"
                             f"break_after・row_lengths を見直してください")
         return rows, size, notes
@@ -2372,6 +2647,8 @@ class _Cut:
             self._draw_under(frame, tl, dur)
         if self.layers:
             self._draw_layers(frame, tl, dur)
+        if self.treat_layers:
+            self._draw_layers(frame, tl, dur, [L for L in self.treat_layers if L["z"] == "under"], "tlayer_u")
         base_angle = self.base_angle
         rad = math.radians(base_angle)
         cos_a, sin_a = math.cos(rad), math.sin(rad)
@@ -2387,6 +2664,8 @@ class _Cut:
         if cut.get("texture") == "long_shadow":
             self._draw_long_shadow(frame, tl, dur, sprites, cos_a, sin_a,
                                    lambda g, angle: base_angle + angle + g["angle"])
+        if self.t_shadow is not None:
+            self._draw_treat_shadow(frame, tl, dur, sprites, dim)
 
         if self.glow is not None and self.glyphs:
             # 文字の後ろの光。入りと同時に出て行の間は保持（明滅なし）。退場は文字と同じ掛け率
@@ -2532,7 +2811,9 @@ class _Cut:
                     continue
                 frame.paste(im, (int(px), int(py)), im)
 
-        if cut.get("bouten") and self.karaoke:
+        if self.treat_layers:
+            self._draw_layers(frame, tl, dur, [L for L in self.treat_layers if L["z"] == "over"], "tlayer_o")
+        if (cut.get("bouten") or self.bouten_spec is not None) and self.karaoke:
             self._draw_bouten(frame, tl, dur, dim)
 
         if self.overlay is not None:
@@ -2544,9 +2825,11 @@ class _Cut:
                 d = ImageDraw.Draw(frame)
                 d.line([(-50, ay + 60), (VIDEO_SIZE[0] + 50, ay - 60)], fill=(255, 255, 255), width=8)
 
-    def _draw_layers(self, frame, tl, dur):
-        """構図の原理の面・格子・区画（字の下）。出入りは下敷き（card）と同じ：行の頭から全部が出て、退場は文字と同じ掛け率で消える"""
+    def _draw_layers(self, frame, tl, dur, layers=None, tag="layer"):
+        """構図の原理の面・格子・区画（字の下）。出入りは下敷き（card）と同じ：行の頭から全部が出て、退場は文字と同じ掛け率で消える。
+        layers・tag：字の加工（treat の mark）の層を同じ仕組みで描くときに渡す（字の下 under と字の上 over。既定は self.layers）"""
         cut = self.cut
+        layers = self.layers if layers is None else layers
         f = tl * FPS
         remain = (dur - tl) * FPS
         if f < 0:
@@ -2560,14 +2843,14 @@ class _Cut:
         ax, ay = self.anchor
         rad = math.radians(self.base_angle)
         cos_a, sin_a = math.cos(rad), math.sin(rad)
-        for k, L in enumerate(self.layers):
+        for k, L in enumerate(layers):
             img, m = kinetic_layout.layer_image(L)
             rx = L["cx"] * cos_a - L["cy"] * sin_a
             ry = L["cx"] * sin_a + L["cy"] * cos_a
             im = img
             if self.base_angle or a < 0.999:
                 if img.width * img.height <= 700 * 700:
-                    im = self._shared.transformed(("layer", cut["index"], k, img.size), img, 1.0, -self.base_angle, a, 0.0, 0.0)
+                    im = self._shared.transformed((tag, cut["index"], k, img.size), img, 1.0, -self.base_angle, a, 0.0, 0.0)
                 else:
                     if self.base_angle:
                         im = im.rotate(round(-self.base_angle), resample=Image.BILINEAR, expand=True)
@@ -2588,6 +2871,12 @@ class _Cut:
         cut = self.cut
         color = _hex(self.colors[0])
         rad = 0.075 * self.size
+        up = 0.66 * self.size
+        if self.bouten_spec is not None:
+            # treat の mark/bouten（意匠の値：既定は既存の傍点と同じ 半径 size*0.075・字の中心の上 size*0.66）
+            rad = kinetic_treat.num(self.bouten_spec["r"], self.size)
+            up = -kinetic_treat.num(self.bouten_spec["dy"], self.size)
+            color = kinetic_treat.color(self.bouten_spec.get("color", "text"), self.tpal)
         for g in self.glyphs:
             dx, dy, scale, angle, alpha, _ctop, _cr = self.glyph_state(g, tl, dur)
             alpha *= dim
@@ -2598,7 +2887,7 @@ class _Cut:
                 continue
             pop = 1.0 + 0.8 * (1.0 - (3 - 2 * (age / 0.15)) * (age / 0.15) ** 2) if age < 0.15 else 1.0     # 灯る瞬間だけ少し大きい
             r = rad * scale * pop
-            cx_, cy_ = self.glyph_center(g, scale, dx, dy - 0.66 * self.size * scale)
+            cx_, cy_ = self.glyph_center(g, scale, dx, dy - up * scale)
             S = 4
             side = int(r * 2 + 4)
             m = Image.new("L", (side * S, side * S), 0)
@@ -3857,7 +4146,7 @@ class KineticRenderer:
         """カットの文字の外接矩形（アンカーを足した画面の座標）。回転（diagonal 等）は両向きの角を取って広いほうを採る。
         with_layers＝True は、構図の原理の面・格子・区画も含める（点の層・カウンターが避ける範囲。余白の検査は字だけで見るので既定は含めない）"""
         x0, y0, x1, y1 = o._bounds()
-        for L in (o.layers if with_layers else ()):
+        for L in ((list(o.layers) + list(o.treat_layers)) if with_layers else ()):
             x0, y0 = min(x0, L["cx"] - L["w"] / 2), min(y0, L["cy"] - L["h"] / 2)
             x1, y1 = max(x1, L["cx"] + L["w"] / 2), max(y1, L["cy"] + L["h"] / 2)
         ax, ay = o.anchor
@@ -4414,7 +4703,9 @@ class KineticRenderer:
         30fps の全フレームを走査（入りの途中・退場の途中は含まない）。**読める時間の判定はこの1つの関数が正**（つなぎの検査・予算・look_report の2つの表が全部これを呼ぶ）。
         範囲：開始は t_from（既定は行の開始。つなぎのある行は転換が終わってから）、終わりは歌い終わり（sung_end があるとき。無ければ表示の終わり）と表示の終わりの早いほう。
         to_shown＝True は余韻を含む表示の終わりまで（参考の値。合否に使わない）。
-        「止まっている」の判定は、意図した保持の動き（heartbeat・breathe・wave・jitter。glyph_state の hold）と carry の一定の移動を除いた位置を見る"""
+        「止まっている」の判定は、意図した保持の動き（heartbeat・breathe・wave・jitter。glyph_state の hold）と carry の一定の移動を除いた位置を見る。
+        treat の warp（字ごとの静止した変形）は字の置き場・大きさ・スプライト・g["angle"] に焼いてあり glyph_state の (dx, dy, scale, angle) に入らないので、
+        「最終位置」は変形後の位置で、warp の行も warp の無い行と同じ値になる（kinetic_treat。全 9 意匠で確かめてある）"""
         o, c = self.cuts[j], self.plan[j]
         dur = c["end"] - c["start"]
         thr = (o.unlit - 0.02) if o.karaoke else 0.98
@@ -4718,7 +5009,46 @@ class KineticRenderer:
             out += self.points_report_lines()
         if any(o.layout_info for o in self.cuts):
             out += self.layout_report_lines()
+        if any(o.treat_info for o in self.cuts):
+            out += self.treat_report_lines()
         return "\n".join(out) + "\n"
+
+    def treat_report_lines(self):
+        """字の加工（treat）を使った行の表：意匠・字の線幅の目安・塗りの比（画素ごとの最小／周期のある塗りは1周期の移動平均の5%点）・帯の比・読み字への被り・要判定。
+        **数字は材料で、止める門ではない**（合否は使ったときにユーザーが決める）。止めるのは direction に書いた指定が成り立たないとき（個数・組み合わせ・字に被る線・下限割れ）だけ"""
+        import look as look_mod
+
+        out = ["", "## 字の加工（treat）", "",
+               "比は look.contrast と同じ式（WCAG 2.x）。塗り（fill）は字の内側（元の不透明度 0.95 超）で測り、最悪の背景（暗い地は +10・明るい地は −10）に対する、"
+               "**画素ごとの最小**と、**周期のある塗りは1周期の移動平均の最小と5%点**を出す。どちらも 4.5 未満なら「要判定」と出すが、**止めない**。", "",
+               "| 行 | 加工 | 線幅の目安 | 塗りの比（画素最小／周期平均の最小／周期平均の5%点） | 帯と字／帯と地 | 字に被る画素 | 要判定 |", "|---|---|---|---|---|---|---|"]
+        for c, o in zip(self.plan, self.cuts):
+            ti = o.treat_info
+            if not ti:
+                continue
+            pal = self.theme["palettes"][c["bg"]]
+            fillc = ""
+            notes = list(ti["notes"])           # 報告を何度作っても、注が増えない
+            if o.t_fill is not None and o.glyphs:
+                g = next((g_ for g_ in o.glyphs if g_.get("flat") is not None and o._treat_on(o.t_fill, g_["flat"], g_.get("ch", ""))), None)
+                if g is not None:
+                    bg_rgb = _hex(pal["bg"])
+                    sign = look_mod.worst_sign(pal["text"], pal["bg"])
+                    sil = g.get("sil") or g["img"].getchannel("A")
+                    # fill を掛ける前の面（字の内側）で測る：形は sil、掛けた後の画像は g["img"]
+                    pxmin, avmin, p5 = kinetic_treat.fill_contrast(g["img"], sil, bg_rgb, _hex(pal["text"]), 10 * sign, kinetic_treat.fill_period(o.t_fill["d"]))
+                    if pxmin is not None:
+                        fillc = f"{pxmin:.2f}" + (f"／{avmin:.2f}／{p5:.2f}" if p5 is not None else "")
+                        if pxmin < 4.5 and (p5 is None or p5 < 4.5):
+                            notes.append(f"{o.t_fill['full']}: 塗りの最悪の比が 4.5 未満（画素最小 {pxmin:.2f}" + (f"・周期平均の5%点 {p5:.2f}" if p5 is not None else "") + "）")
+                        elif pxmin < 4.5:
+                            notes.append(f"{o.t_fill['full']}: 画素ごとの最小は 4.5 未満（{pxmin:.2f}）だが、周期平均の5%点は {p5:.2f}")
+            band = f"{ti['band'][0]:.2f}／{ti['band'][1]:.2f}" if ti.get("band") else ""
+            sw = f"{ti['stroke_px']:.0f}px" if ti.get("stroke_px") is not None else ""
+            ov = "、".join(f"{k} {v}" for k, v in ti["overlap"].items())
+            judge = "；".join(notes + [f"{k}：{v}" for k, v in ti["judge"]])
+            out.append(f"| {c['index']} | {'・'.join(ti['names'])} | {sw} | {fillc} | {band} | {ov} | {judge} |")
+        return out
 
     def layout_report_lines(self):
         """構図の原理を使った行の表：意匠・字の色の指定・面の色・字と面の比（4.5 未満は要判定）。比は面の上に載る字で測る（上の表の主文字の比は地の上の字）。
@@ -4902,6 +5232,7 @@ class KineticRenderer:
                 "text_width": self._text_width, "strict": self._strict,
                 "glow": (self.theme.get("parts") or {}).get("glow"),
                 "unlit_opacity": self.theme["palettes"][c["bg"]].get("unlit_opacity"),
+                "sub": self.theme["palettes"][c["bg"]].get("sub"),      # 字の加工（treat）の色の語彙 sub。配色に無ければ None（kinetic_treat が混色で代用）
                 "hard_in": c["index"] in self._hard_in}
 
     def bg_color_at(self, t):
@@ -5955,6 +6286,7 @@ def apply_direction(plan, direction, vdefaults, alignment=None, words=None, use_
 
     for i, (c, it) in enumerate(zip(plan, items)):
         c.pop("layout_design", None)       # 構図の原理の意匠（書いた行だけプランに入れる）
+        c.pop("treat", None)               # 字の加工の意匠（書いた行だけプランに入れる。PLAN_VERSION は上げない）
         c.update({"decor": None, "texture": None, "hold": None, "exit": None, "under": None, "bgfx": None,
                   "wipe": "straight", "emphasis": False, "koma": 0, "flash": False,
                   "echo": False, "camera": "still", "creep": 0.0, "shake": 0, "land_zoom": 0.0,
@@ -5998,6 +6330,8 @@ def apply_direction(plan, direction, vdefaults, alignment=None, words=None, use_
             c["align_to_prev"] = True            # 前の行の先頭字の x にそろえる（描画器が、カットを組んだ後に当てる）
         if it.get("ink") is not None:
             c["read_ink"] = dict(it["ink"])     # 読み字の質感（かすれ。_Cut が掛ける）
+        if it.get("treat") is not None:
+            c["treat"] = json.loads(json.dumps(it["treat"]))     # 字の加工（edge・shadow・fill・mark・warp。名前だけ。値は意匠の JSON）。書き込み先（プラン）と direction を共有しない
         if it.get("voice") is not None:
             c["voice"] = it["voice"]
         if it.get("trans") is not None:

@@ -1,0 +1,18 @@
+{
+ "principle": "edge",
+ "name": "sticker",
+ "label": "ステッカー",
+ "note": "太い地の色の縁で、地から切り抜いたように見せる",
+ "scope": "line",
+ "white_ok": "partial",
+ "cost": "sprite",
+ "vertical": "same",
+ "judge": "縁の色が地の色なので、地が単色だと消える（背景が絵の行だけで意味がある）",
+ "lines": [
+  {
+   "px": "size*0.11",
+   "color": "bg"
+  }
+ ],
+ "core": null
+}

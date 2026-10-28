@@ -1,0 +1,37 @@
+{
+ "principle": "edge",
+ "name": "echo",
+ "label": "残像の縁",
+ "note": "縁を外へ2本、間を空けて重ねる（残像の静止版）",
+ "scope": "line",
+ "white_ok": true,
+ "cost": "sprite",
+ "vertical": "same",
+ "lines": [
+  {
+   "px": "size*0.04",
+   "color": {
+    "mix": [
+     "bg",
+     "text",
+     0.45
+    ]
+   },
+   "dx": 22,
+   "dy": 22
+  },
+  {
+   "px": "size*0.04",
+   "color": {
+    "mix": [
+     "bg",
+     "text",
+     0.45
+    ]
+   },
+   "dx": 12,
+   "dy": 12
+  }
+ ],
+ "core": null
+}

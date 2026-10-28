@@ -1,0 +1,12 @@
+{
+ "principle": "warp",
+ "name": "tilt_alt",
+ "label": "交互の傾き",
+ "note": "1字おきに逆へ傾く",
+ "scope": "line",
+ "white_ok": true,
+ "cost": "draw",
+ "vertical": "none",
+ "per": "alt",
+ "deg": 6
+}

@@ -1,0 +1,24 @@
+{
+ "principle": "shadow",
+ "name": "hard",
+ "label": "硬い影",
+ "note": "1段・ぼけ無し・右下へ",
+ "scope": "line",
+ "white_ok": true,
+ "cost": "draw",
+ "vertical": "same",
+ "mode": "stack",
+ "steps": 1,
+ "dx": 0.63,
+ "dy": 0.78,
+ "step_px": 16,
+ "blur": 0,
+ "color": {
+  "mix": [
+   "bg",
+   "text",
+   0.42
+  ]
+ },
+ "alpha": 0.9
+}

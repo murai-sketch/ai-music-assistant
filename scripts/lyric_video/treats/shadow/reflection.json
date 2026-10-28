@@ -1,0 +1,24 @@
+{
+ "principle": "shadow",
+ "name": "reflection",
+ "label": "映り込み",
+ "note": "下に反転して薄く映す",
+ "scope": "line",
+ "white_ok": true,
+ "cost": "draw",
+ "vertical": "same",
+ "judge": "下に要る余白は未測定（要検証。見本では画の外に切れた）",
+ "mode": "reflection",
+ "dx": 0,
+ "dy": 1,
+ "step_px": "size*0.08",
+ "color": null,
+ "alpha": 0.45,
+ "fade": true,
+ "extra_px": [
+  0,
+  0,
+  0,
+  "size*1.1"
+ ]
+}

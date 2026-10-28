@@ -1,0 +1,23 @@
+{
+ "principle": "shadow",
+ "name": "tone",
+ "label": "網点の影",
+ "note": "影を網点にする（色を使わずに影の濃さを変える）",
+ "scope": "line",
+ "white_ok": true,
+ "cost": "draw",
+ "vertical": "same",
+ "judge": "影を網点にしたときの、影と地の比は未測定（要検証）",
+ "mode": "stack",
+ "steps": 1,
+ "dx": 0.63,
+ "dy": 0.78,
+ "step_px": 18,
+ "blur": 0,
+ "color": "text",
+ "alpha": 1.0,
+ "ink": {
+  "mode": "dots",
+  "pitch": 6
+ }
+}

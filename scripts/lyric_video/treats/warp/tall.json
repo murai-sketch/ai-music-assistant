@@ -1,0 +1,13 @@
+{
+ "principle": "warp",
+ "name": "tall",
+ "label": "長体",
+ "note": "長体（縦に伸ばす）",
+ "scope": "line",
+ "white_ok": true,
+ "cost": "sprite",
+ "vertical": "none",
+ "per": "all",
+ "sx": 0.84,
+ "sy": 1.18
+}

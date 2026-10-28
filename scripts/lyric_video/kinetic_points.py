@@ -170,9 +170,63 @@ def ink_alpha(alpha, ink, key):
         c2 = np.clip(c2, 0, len(rad) - 1)
         inside = ((xs - cx) ** 2 + (ys - cy) ** 2) <= rad[c2] ** 2
         out = inside.reshape(h, S, w, S).mean(axis=(1, 3))
+    elif mode in FILL_ALPHA_MODES:
+        out = a * _fill_pattern(mode, ink, h, w)
     else:
         raise ValueError(f"ink: 未知の mode '{mode}'")
     return Image.fromarray(np.clip(out * 255.0 + 0.5, 0, 255).astype(np.uint8), "L")
+
+
+# 字の面の塗り（treat の fill。kinetic_treat）：ink のモードを増やす形。direction の ink と点の層が受けるのは INK_MODES の2つだけ（変えない）
+FILL_ALPHA_MODES = ("stripes", "hatch", "grad_v", "grad_sweep")     # 不透明度だけを変える（ink_alpha）
+FILL_RGBA_MODES = ("split", "alternate")                            # 色を替える（ink_rgba）
+
+
+def _fill_pattern(mode, ink, h, w):
+    """塗りの模様（0〜1。字の不透明度に掛ける）。縞・斜線は 4 倍の細かさで描いて縮める（縁をなめらかに）"""
+    if mode in ("stripes", "hatch"):
+        S = 4
+        ys, xs = (np.mgrid[0:h * S, 0:w * S] + 0.5) / S
+        pitch = float(ink.get("pitch", 6 if mode == "stripes" else 14))
+        duty = float(ink.get("duty", 0.78 if mode == "stripes" else 0.58))
+        if mode == "stripes":
+            th = math.radians(float(ink.get("deg", 90)))
+            u = xs * math.cos(th) + ys * math.sin(th)
+            m = ((u % pitch) < pitch * duty).astype(np.float64)
+        else:
+            u, v = (xs + ys) / math.sqrt(2), (xs - ys) / math.sqrt(2)
+            m = (((u % pitch) < pitch * duty) | ((v % pitch) < pitch * duty)).astype(np.float64)
+        return m.reshape(h, S, w, S).mean(axis=(1, 3))
+    lo, hi = float(ink.get("lo", 0.65)), float(ink.get("hi", 1.0))
+    if mode == "grad_v":
+        return np.linspace(hi, lo, h)[:, None] * np.ones((1, w))        # 上が hi・下が lo
+    ys, xs = np.mgrid[0:h, 0:w]
+    u = (xs / max(w - 1, 1) + ys / max(h - 1, 1)) / 2.0                 # 左上 0 → 右下 1 の斜め
+    band = np.exp(-((u - float(ink.get("at", 0.45))) / float(ink.get("width", 0.38))) ** 2)
+    return lo + (hi - lo) * band
+
+
+def ink_rgba(img, ink, key):
+    """RGBA の字の画像に塗りを掛けた新しい RGBA を返す。不透明度だけを変えるモード（kasure・dots・stripes・hatch・grad_v・grad_sweep）は ink_alpha と同じ結果で、
+    色も替えるモード＝split（上下二色。ink: split_at・colors＝[上, 下] の RGB）／alternate（1色に塗る。ink: color）。字の不透明度（縁のなめらかさ）は残す"""
+    mode = ink["mode"]
+    if mode in INK_MODES or mode in FILL_ALPHA_MODES:
+        out = img.copy()
+        out.putalpha(ink_alpha(img.getchannel("A"), ink, key))
+        return out
+    arr = np.asarray(img.convert("RGBA")).astype(np.float64).copy()
+    h, w = arr.shape[:2]
+    if mode == "split":
+        y = float(ink.get("split_at", 0.52)) * h
+        up = np.clip(y - np.arange(h) , 0.0, 1.0)[:, None, None]       # 境目の 1px だけ混ぜる
+        c0 = np.array(ink["colors"][0], dtype=np.float64)[None, None, :]
+        c1 = np.array(ink["colors"][1], dtype=np.float64)[None, None, :]
+        arr[:, :, :3] = c0 * up + c1 * (1.0 - up)
+    elif mode == "alternate":
+        arr[:, :, :3] = np.array(ink["color"], dtype=np.float64)[None, None, :]
+    else:
+        raise ValueError(f"ink: 未知の mode '{mode}'")
+    return Image.fromarray(np.clip(arr + 0.5, 0, 255).astype(np.uint8), "RGBA")
 
 
 # ---------------------------------------------------------------------------

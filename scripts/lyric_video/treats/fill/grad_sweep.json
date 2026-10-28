@@ -1,0 +1,15 @@
+{
+ "principle": "fill",
+ "name": "grad_sweep",
+ "label": "光沢",
+ "note": "斜めに光沢の帯が走る（止まった帯。動かさない）",
+ "scope": "line",
+ "white_ok": true,
+ "cost": "sprite",
+ "vertical": "same",
+ "mode": "grad_sweep",
+ "lo": 0.62,
+ "hi": 1.0,
+ "width": 0.38,
+ "at": 0.45
+}

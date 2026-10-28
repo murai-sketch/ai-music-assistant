@@ -1,0 +1,12 @@
+{
+ "principle": "warp",
+ "name": "wide",
+ "label": "平体",
+ "note": "平体（横に広げる）",
+ "scope": "line",
+ "white_ok": true,
+ "cost": "sprite",
+ "vertical": "none",
+ "per": "all",
+ "sx": 1.22
+}

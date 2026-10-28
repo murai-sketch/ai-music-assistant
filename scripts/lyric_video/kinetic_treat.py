@@ -1,0 +1,1250 @@
+# -*- coding: utf-8 -*-
+"""
+kinetic_treat.py
+字の加工の原理5つ（edge / shadow / fill / mark / warp）と、意匠のカタログ（treats/<原理>/<意匠>.json）。
+
+  edge    字の縁を重ねる（本数 1〜3・太さ・ずらし・点線・色）。字のスプライトに焼く
+  shadow  字の影を重ねる（段数・向き・ぼけ・色・立体に伸ばす・映り込み）。字ごとに1枚焼いて、字の下に毎フレーム1回貼る
+  fill    字の面の中を塗り（縞・斜線・階調・上下二色・交互色）で置き換える。既存の ink（かすれ・網点）のモードを増やす形（kinetic_points.ink_alpha / ink_rgba）
+  mark    字・行に添える線と面（罫・帯・囲み・1字の印）。行の頭で一度に出す層（kinetic_layout の層の仕組みを使う）
+  warp    行の中で字ごとに静止した変形（斜体・平体・長体・大小・傾き・ベースライン・断ち切り）。字の組み方（大きさ・送り・位置）とスプライトに焼く
+
+意匠は JSON で増やす（コードを足さない）。形は _SCHEMA が持つ。足した JSON は読み込み時に検査し、未知の項目・範囲外の値は DesignError で止める。
+direction の行の項目：{"treat": ["edge/double", "mark/underline"]}（名前だけ。値を変えたいときは意匠の JSON を足す）。
+位置を指す意匠（scope: at）だけ {"name": "mark/circle", "at": 3}（字の位置。1 始まり）か "at": "key"（鍵の字）。
+自動の割り当て（kinetic.LAYOUTS・enabled_techniques・assign_techniques）には1つも足さない。direction で名指ししたときだけ出る。
+
+公開されているアプリの字の加工を観察して原理を考えた。コードは使っていない（THIRD_PARTY.md）。乱数は kinetic_points._crc（fill/kasure の雑音）。
+描くのは PIL と numpy だけ。キャッシュは新しく作らない：edge・fill・warp は _Sprites.base（キー＝元の字のキー＋意匠の署名）、
+shadow は _Cut._shadows と _Sprites.xform、mark は kinetic_layout の層のキャッシュ（_LAYER_CACHE）に載せる。
+"""
+
+import json
+import math
+import re
+from pathlib import Path
+
+import numpy as np
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
+
+import kinetic_layout
+import kinetic_points
+
+HERE = Path(__file__).resolve().parent
+TREAT_DIR = HERE / "treats"
+PRINCIPLES = ("edge", "shadow", "fill", "mark", "warp")
+ROLES = ("text", "bg", "accent", "stroke", "sub")
+SUB_FALLBACK = ("bg", "text", 0.45)        # 配色に sub が無いときの代用
+MAX_TREATS = 2                              # 1カットの上限（edge・fill・shadow は合わせて2まで、mark は別に1、warp は1。同じ原理は2つ掛けない）
+SS = 3                                      # 面・線の描画の超サンプリング
+W, H = 1080, 1920
+MIN_SIZE_PX = 60                            # 掛けてよい字の大きさの下限の既定（読み字の下限）
+STROKE_OK_PX = 12                           # パターン系の塗り・袋文字などが成り立つ字の線幅の目安（線引きの根拠は未検証）
+SCOPES = ("line", "head", "key", "kanji", "kana", "at")
+VERTICALS = ("same", "rotate", "swap", "none")
+OVER_TEXT = ("never", "by_design", "report")
+MARK_TOOLS = ("rule", "band", "enclose", "glyph_mark")
+SHADOW_MODES = ("stack", "blur", "extrude", "reflection")
+FILL_MODES = ("kasure", "dots") + ("stripes", "hatch", "grad_v", "grad_sweep") + ("split", "alternate")
+WARP_PER = ("all", "alt", "wave", "head", "kanji", "kana")
+
+
+class DesignError(ValueError):
+    pass
+
+
+def _fail(where, msg):
+    raise DesignError(f"字の加工の意匠 {where}: {msg}")
+
+
+# ---------------------------------------------------------------------------
+# 意匠の形（足りない項目は既定値、未知の項目・範囲外は止める）
+
+_COMMON = {"principle", "name", "label", "note", "scope", "white_ok", "min_stroke_px", "min_size_px", "cost", "vertical", "judge", "extra_px"}
+_SCHEMA = {
+    "edge": {"lines", "core"},
+    "shadow": {"mode", "steps", "dx", "dy", "step_px", "step_min", "blur", "color", "alpha", "fade", "ink", "gap"},
+    "fill": {"mode", "amount", "pitch", "duty", "deg", "lo", "hi", "width", "at", "split_at", "colors", "period"},
+    "mark": {"tool", "sides", "px", "color", "pad", "len", "top", "bottom", "alpha", "under", "shape", "r", "dy", "on", "invert", "invert_text",
+             "size_k", "at", "line_px", "over_text", "karaoke_only", "color_light"},
+    "warp": {"per", "shear", "sx", "sy", "size_k", "deg", "dy", "amp", "period", "at", "dx", "gap"},
+}
+_LINE_KEYS = {"px", "color", "dx", "dy", "dash", "inset"}
+
+_SIZE_EXPR = re.compile(r"^(-?)size\*(-?[0-9]*\.?[0-9]+)$")
+
+
+def is_expr(v):
+    return isinstance(v, str) and _SIZE_EXPR.match(v) is not None
+
+
+def _is_num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def num(v, size):
+    """px の数値、または "size*0.045"（字の大きさに比例）→ px"""
+    if isinstance(v, str):
+        m = _SIZE_EXPR.match(v)
+        k = float(m.group(2)) * (-1.0 if m.group(1) else 1.0)
+        return float(size) * k
+    return float(v)
+
+
+def _check_num(where, key, v, lo, hi, expr=True):
+    """範囲は数値のとき lo〜hi。"size*k" の形は k を（lo〜hi を 1 字の大きさ 100px とみて）緩く見る"""
+    if expr and is_expr(v):
+        k = num(v, 1.0)
+        if not -4.0 <= k <= 4.0:
+            _fail(where, f"{key} の size*k は -4〜4 で書いてください（書いたのは {v!r}）")
+        return
+    if not _is_num(v) or not lo <= v <= hi:
+        _fail(where, f"{key} は {lo}〜{hi} の数値{'か size*k' if expr else ''}で書いてください（書いたのは {v!r}）")
+
+
+def _is_color(spec):
+    if isinstance(spec, str):
+        return spec in ROLES or re.fullmatch(r"#[0-9A-Fa-f]{6}", spec) is not None
+    if isinstance(spec, dict) and set(spec) == {"mix"}:
+        m = spec["mix"]
+        return (isinstance(m, list) and len(m) == 3 and _is_color(m[0]) and _is_color(m[1])
+                and _is_num(m[2]) and 0 <= m[2] <= 1)
+    return False
+
+
+def _check_color(where, key, spec, allow_none=False):
+    if spec is None and allow_none:
+        return
+    if not _is_color(spec):
+        _fail(where, f"{key} は {'/'.join(ROLES)} か #RRGGBB か {{\"mix\": [色, 色, 0〜1]}} で書いてください（書いたのは {spec!r}）")
+
+
+def _check_extra(where, v):
+    if not isinstance(v, list) or len(v) != 4:
+        _fail(where, "extra_px は [左, 上, 右, 下] の4つで書いてください")
+    for x in v:
+        _check_num(where, "extra_px", x, 0, 400)
+
+
+def _check_edge(where, d):
+    lines = d.get("lines")
+    if not isinstance(lines, list) or not 1 <= len(lines) <= 3:
+        _fail(where, "lines は 1〜3本の配列で書いてください")
+    for i, ln in enumerate(lines):
+        w2 = f"{where}.lines[{i}]"
+        if not isinstance(ln, dict) or set(ln) - _LINE_KEYS or "px" not in ln or "color" not in ln:
+            _fail(w2, f"縁の1本は {{px, color, dx, dy, dash, inset}} の形で書いてください（px・color は必須）")
+        _check_num(w2, "px", ln["px"], 2, 40)
+        if is_expr(ln["px"]) and not 0.01 <= abs(num(ln["px"], 1.0)) <= 0.18:
+            _fail(w2, "px の size*k は 0.01〜0.18 で書いてください（太すぎる縁は字を潰す）")
+        _check_color(w2, "color", ln["color"])
+        for k in ("dx", "dy"):
+            if k in ln:
+                _check_num(w2, k, ln[k], -40, 40, expr=False)
+        if "dash" in ln:
+            dsh = ln["dash"]
+            if not isinstance(dsh, list) or len(dsh) != 2 or not all(_is_num(x) and 2 <= x <= 40 for x in dsh):
+                _fail(w2, "dash は [実, 空]（2〜40 px）で書いてください")
+        if "inset" in ln and not isinstance(ln["inset"], bool):
+            _fail(w2, "inset は true / false で書いてください")
+    _check_color(where, "core", d.get("core"), allow_none=True)
+
+
+def _check_shadow(where, d):
+    if d.get("mode") not in SHADOW_MODES:
+        _fail(where, f"mode は {', '.join(SHADOW_MODES)} のどれかで書いてください")
+    _check_num(where, "steps", d.get("steps", 1), 1, 60, expr=False)
+    for k in ("dx", "dy"):
+        _check_num(where, k, d.get(k, 0), -1, 1, expr=False)
+    _check_num(where, "step_px", d.get("step_px", 8), 1, 40)
+    _check_num(where, "step_min", d.get("step_min", 0), 0, 40, expr=False)
+    _check_num(where, "blur", d.get("blur", 0), 0, 24, expr=False)
+    _check_color(where, "color", d.get("color", "text"), allow_none=(d.get("mode") == "reflection"))
+    _check_num(where, "alpha", d.get("alpha", 1.0), 0.1, 1.0, expr=False)
+    if "fade" in d and not isinstance(d["fade"], bool):
+        _fail(where, "fade は true / false で書いてください")
+    if d.get("mode") == "stack" and d.get("steps", 1) > 1 and not is_expr(d.get("step_px", 8)) and d.get("step_px", 8) < 6:
+        _fail(where, "stack の step_px は 6px 以上で書いてください（4px 以下では long と見分けがつかない）")
+    if "ink" in d:
+        ink = d["ink"]
+        if not isinstance(ink, dict) or ink.get("mode") not in ("dots",) or set(ink) - {"mode", "pitch"}:
+            _fail(where, "ink は {\"mode\": \"dots\", \"pitch\": 数} の形で書いてください")
+        _check_num(where, "ink.pitch", ink.get("pitch", 6), 2, 12, expr=False)
+    if "gap" in d:
+        _check_num(where, "gap", d["gap"], 0, 80)
+
+
+def _check_fill(where, d):
+    mode = d.get("mode")
+    if mode not in FILL_MODES:
+        _fail(where, f"mode は {', '.join(FILL_MODES)} のどれかで書いてください")
+    allowed = {"mode", "period"}
+    if mode == "kasure":
+        allowed |= {"amount"}
+        _check_num(where, "amount", d.get("amount", 0.2), 0.01, kinetic_points.INK_KASURE_MAX, expr=False)
+    elif mode == "dots":
+        allowed |= {"pitch"}
+        _check_num(where, "pitch", d.get("pitch", 4), kinetic_points.INK_DOTS_PITCH[0], kinetic_points.INK_DOTS_PITCH[1], expr=False)
+    elif mode == "stripes":
+        allowed |= {"pitch", "duty", "deg"}
+        _check_num(where, "pitch", d.get("pitch", 6), 3, 40, expr=False)
+        _check_num(where, "duty", d.get("duty", 0.78), 0.1, 0.95, expr=False)
+        _check_num(where, "deg", d.get("deg", 90), -180, 180, expr=False)
+    elif mode == "hatch":
+        allowed |= {"pitch", "duty"}
+        _check_num(where, "pitch", d.get("pitch", 14), 4, 60, expr=False)
+        _check_num(where, "duty", d.get("duty", 0.58), 0.1, 0.9, expr=False)
+    elif mode == "grad_v":
+        allowed |= {"lo", "hi"}
+        _check_num(where, "lo", d.get("lo", 0.65), 0.1, 1.0, expr=False)
+        _check_num(where, "hi", d.get("hi", 1.0), 0.1, 1.0, expr=False)
+        if d.get("lo", 0.65) > d.get("hi", 1.0):
+            _fail(where, "lo は hi 以下で書いてください")
+    elif mode == "grad_sweep":
+        allowed |= {"lo", "hi", "width", "at"}
+        _check_num(where, "lo", d.get("lo", 0.62), 0.1, 1.0, expr=False)
+        _check_num(where, "hi", d.get("hi", 1.0), 0.1, 1.0, expr=False)
+        _check_num(where, "width", d.get("width", 0.38), 0.1, 1.0, expr=False)
+        _check_num(where, "at", d.get("at", 0.45), 0.0, 1.0, expr=False)
+        if d.get("lo", 0.62) > d.get("hi", 1.0):
+            _fail(where, "lo は hi 以下で書いてください")
+    else:       # split / alternate
+        allowed |= {"colors"} | ({"split_at"} if mode == "split" else set())
+        cs = d.get("colors")
+        if not isinstance(cs, list) or len(cs) != 2:
+            _fail(where, "colors は色2つの配列で書いてください")
+        for c in cs:
+            _check_color(where, "colors", c)
+        if mode == "split":
+            _check_num(where, "split_at", d.get("split_at", 0.52), 0.1, 0.9, expr=False)
+    extra = set(d) - allowed - _COMMON - {"principle", "name"}
+    if extra:
+        _fail(where, f"{mode} に未知の項目 '{sorted(extra)[0]}' があります（{', '.join(sorted(allowed))}）")
+    if "period" in d:
+        _check_num(where, "period", d["period"], 1, 60, expr=False)
+
+
+def _check_mark(where, d):
+    tool = d.get("tool")
+    if tool not in MARK_TOOLS:
+        _fail(where, f"tool は {', '.join(MARK_TOOLS)} のどれかで書いてください")
+    if d.get("over_text", "never") not in OVER_TEXT:
+        _fail(where, f"over_text は {', '.join(OVER_TEXT)} のどれかで書いてください")
+    for ck in ("color", "color_light"):
+        if ck in d:
+            _check_color(where, ck, d[ck])
+    for k in ("px", "pad", "len", "r", "dy", "line_px"):
+        if k in d:
+            v = d[k]
+            if k == "len" and v in ("row", "full"):
+                continue
+            if k == "pad" and isinstance(v, list):
+                if len(v) != 4:
+                    _fail(where, "pad は数1つか [左, 上, 右, 下] で書いてください")
+                for x in v:
+                    _check_num(where, "pad", x, 0, 200)
+            else:
+                _check_num(where, k, v, -400, 400)
+    for k in ("top", "bottom"):
+        if k in d:
+            _check_num(where, k, d[k], -1.0, 2.0, expr=False)
+    if "alpha" in d:
+        _check_num(where, "alpha", d["alpha"], 0.1, 1.0, expr=False)
+    if "size_k" in d:
+        _check_num(where, "size_k", d["size_k"], 0.05, 1.0, expr=False)
+    if tool == "rule":
+        sides = d.get("sides")
+        if not isinstance(sides, list) or not sides or any(s not in ("top", "bottom", "left", "right", "mid") for s in sides):
+            _fail(where, "rule の sides は top / bottom / left / right / mid の配列で書いてください")
+        if d.get("len", "row") not in ("row", "full") and not is_expr(d.get("len")) and not _is_num(d.get("len")):
+            _fail(where, "rule の len は row / full / 数 で書いてください")
+        if "at" in d:
+            _check_num(where, "at", d["at"], 0.0, 1.0, expr=False)
+    elif tool == "band":
+        for k in ("top", "bottom"):
+            if k not in d:
+                _fail(where, f"band には {k} が要ります")
+        if "under" in d and not isinstance(d["under"], bool):
+            _fail(where, "under は true / false で書いてください")
+    elif tool == "enclose":
+        if d.get("shape") not in ("ellipse", "kagi"):
+            _fail(where, "enclose の shape は ellipse / kagi のどちらかで書いてください")
+    elif tool == "glyph_mark":
+        if d.get("shape") not in ("dot", "disc", "num"):
+            _fail(where, "glyph_mark の shape は dot / disc / num のどれかで書いてください")
+        if d.get("on", "all") not in ("all", "at", "key"):
+            _fail(where, "on は all / at / key のどれかで書いてください")
+
+
+def _check_warp(where, d):
+    if d.get("per") not in WARP_PER:
+        _fail(where, f"per は {', '.join(WARP_PER)} のどれかで書いてください")
+    for k, lo, hi in (("shear", -0.5, 0.5), ("sx", 0.5, 1.35), ("sy", 0.5, 1.5), ("size_k", 0.3, 2.5), ("deg", -30, 30),
+                      ("amp", 0.0, 0.5), ("period", 2.0, 40.0), ("at", 0.1, 0.9)):
+        if k in d:
+            _check_num(where, k, d[k], lo, hi, expr=False)
+    for k in ("dy", "dx", "gap"):
+        if k in d:
+            _check_num(where, k, d[k], -200, 200)
+    if d.get("per") == "wave" and ("amp" not in d or "period" not in d):
+        _fail(where, "per: wave には amp と period が要ります")
+    if d.get("sx", 1.0) > 1.35:
+        _fail(where, "sx は 1.35 以下で書いてください（26字の行でも下限 60px を割らないための上限）")
+
+
+_CHECKS = {"edge": _check_edge, "shadow": _check_shadow, "fill": _check_fill, "mark": _check_mark, "warp": _check_warp}
+
+
+def validate_design(principle, d, name=None):
+    """意匠の JSON の検査。通れば既定値を足した辞書を返す。"""
+    where = f"{principle}/{name or d.get('name')}"
+    if not isinstance(d, dict):
+        _fail(where, "オブジェクトで書いてください")
+    if d.get("principle") != principle:
+        _fail(where, f"principle は '{principle}' で書いてください（書いたのは {d.get('principle')!r}）")
+    if name is not None and d.get("name") != name:
+        _fail(where, f"name はファイル名と同じ '{name}' で書いてください（書いたのは {d.get('name')!r}）")
+    for k in ("label", "note"):
+        if not isinstance(d.get(k), str) or not d[k]:
+            _fail(where, f"{k} は空でない文字列で書いてください")
+    allowed = _COMMON | _SCHEMA[principle]
+    bad = set(d) - allowed
+    if bad:
+        _fail(where, f"未知の項目 '{sorted(bad)[0]}' があります（使える項目：{', '.join(sorted(allowed))}）")
+    out = dict(d)
+    out.setdefault("scope", "line")
+    out.setdefault("white_ok", True)
+    out.setdefault("min_stroke_px", 0)
+    out.setdefault("min_size_px", MIN_SIZE_PX)
+    out.setdefault("vertical", "same" if principle in ("edge", "shadow", "fill") else "none")
+    if out["scope"] not in SCOPES:
+        _fail(where, f"scope は {', '.join(SCOPES)} のどれかで書いてください")
+    if out["white_ok"] not in (True, False, "partial"):
+        _fail(where, "white_ok は true / false / \"partial\"（背景が絵の行だけ）で書いてください")
+    _check_num(where, "min_stroke_px", out["min_stroke_px"], 0, 60, expr=False)
+    _check_num(where, "min_size_px", out["min_size_px"], 20, 400, expr=False)
+    if out["vertical"] not in VERTICALS:
+        _fail(where, f"vertical は {', '.join(VERTICALS)} のどれかで書いてください")
+    if "judge" in out and (not isinstance(out["judge"], str) or not out["judge"]):
+        _fail(where, "judge は理由の文字列で書いてください（要判定の意匠だけ）")
+    if "extra_px" in out:
+        _check_extra(where, out["extra_px"])
+    _CHECKS[principle](where, out)
+    return out
+
+
+# ---------------------------------------------------------------------------
+# カタログの読み込み
+
+_DESIGN_CACHE = {}
+
+
+def design_names(principle):
+    """原理ごとの意匠の名前（ファイル名の順。ファイルを開かない）"""
+    if principle not in PRINCIPLES:
+        raise ValueError(f"字の加工の原理 '{principle}' は {PRINCIPLES} にありません")
+    d = TREAT_DIR / principle
+    return tuple(sorted(p.stem for p in d.glob("*.json"))) if d.is_dir() else ()
+
+
+def all_names():
+    """全意匠の名前（「原理/意匠」。原理の順→意匠の順）"""
+    return tuple(f"{p}/{n}" for p in PRINCIPLES for n in design_names(p))
+
+
+def split_name(full):
+    """"edge/double" → ("edge", "double")。形が違えば DesignError"""
+    if not isinstance(full, str) or full.count("/") != 1:
+        raise DesignError(f"字の加工の名前 {full!r} は「原理/意匠」の形で書いてください（例：edge/double）")
+    p, n = full.split("/", 1)
+    if p not in PRINCIPLES:
+        raise DesignError(f"字の加工の原理 '{p}' は {', '.join(PRINCIPLES)} にありません")
+    return p, n
+
+
+def load_design(principle, name):
+    """意匠の JSON を読んで検査する（同じ名前は1回だけ読む）。無い名前・形の間違いは DesignError"""
+    key = (principle, name)
+    hit = _DESIGN_CACHE.get(key)
+    if hit is not None:
+        return hit
+    if principle not in PRINCIPLES:
+        raise DesignError(f"字の加工の原理 '{principle}' は {PRINCIPLES} にありません")
+    if not isinstance(name, str) or name not in design_names(principle):
+        raise DesignError(f"字の加工の意匠 '{principle}/{name}' はありません（{', '.join(design_names(principle)) or '1つも無い'}）")
+    path = TREAT_DIR / principle / f"{name}.json"
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as e:
+        raise DesignError(f"字の加工の意匠 {principle}/{name}: JSON として読めません（{e}）")
+    d = validate_design(principle, raw, name)
+    _DESIGN_CACHE[key] = d
+    return d
+
+
+def catalog_problems():
+    """全部の意匠の JSON を読んで検査する。食い違いの文の一覧（空なら一致）"""
+    bad = []
+    for p in PRINCIPLES:
+        if not design_names(p):
+            bad.append(f"treats/{p}: 意匠が1つもありません")
+        for n in design_names(p):
+            try:
+                load_design(p, n)
+            except DesignError as e:
+                bad.append(str(e))
+    if TREAT_DIR.is_dir():
+        for p in sorted(x.name for x in TREAT_DIR.iterdir() if x.is_dir()):
+            if p not in PRINCIPLES:
+                bad.append(f"treats/{p} は原理ではありません")
+    return bad
+
+
+# ---------------------------------------------------------------------------
+# direction の行の項目 treat
+
+def normalize_entries(value, where):
+    """行の項目 treat（名前の配列。位置を指す意匠だけ {"name": …, "at": 位置}）を [{"name": "edge/double", "at"?: …}] にそろえる。
+    書き間違いは LookError で止める（黙って既定値に戻さない）"""
+    from look import LookError
+
+    if isinstance(value, (str, dict)):
+        value = [value]
+    if not isinstance(value, list) or not value:
+        raise LookError(f"direction: {where} の treat は、名前（原理/意匠）の配列で書いてください（例：[\"edge/double\", \"mark/underline\"]）")
+    out = []
+    for e in value:
+        at = None
+        if isinstance(e, str):
+            name = e
+        elif isinstance(e, dict) and "name" in e and set(e) <= {"name", "at"}:
+            name, at = e["name"], e.get("at")
+        else:
+            raise LookError(f"direction: {where} の treat の要素は、名前の文字列か {{\"name\": …, \"at\": …}} で書いてください")
+        try:
+            p, n = split_name(name)
+            d = load_design(p, n)
+        except DesignError as ex:
+            raise LookError(f"direction: {where} の treat: {ex}")
+        if d["scope"] == "at":
+            if at is None:
+                raise LookError(f"direction: {where} の treat '{name}' は字を指す意匠です。{{\"name\": \"{name}\", \"at\": 位置（1始まり）か \"key\"}} で書いてください")
+            if at != "key" and (isinstance(at, bool) or not isinstance(at, int) or at < 1):
+                raise LookError(f"direction: {where} の treat '{name}' の at は 1 以上の整数か \"key\" で書いてください")
+        elif at is not None:
+            raise LookError(f"direction: {where} の treat '{name}' に at は書けません（字を指す意匠は {', '.join(n_ for n_ in all_names() if load_design(*split_name(n_))['scope'] == 'at')}）")
+        ent = {"name": name}
+        if at is not None:
+            ent["at"] = at
+        out.append(ent)
+    if len(out) > MAX_TREATS:
+        raise LookError(f"direction: {where} の treat は {MAX_TREATS} つまでです（書いたのは {len(out)} つ。読めなくなる）")
+    seen = {}
+    for ent in out:
+        p = ent["name"].split("/", 1)[0]
+        if p in seen:
+            raise LookError(f"direction: {where} の treat に同じ原理 {p} が2つあります（{seen[p]} と {ent['name']}）。1つの行に掛けるのは原理ごとに1つです")
+        seen[p] = ent["name"]
+    return out
+
+
+def resolve(entries):
+    """normalize_entries の結果 → [{"principle", "name", "full", "d", "at"}]（意匠の JSON を読み込んだもの）"""
+    out = []
+    for ent in entries or []:
+        p, n = split_name(ent["name"])
+        out.append({"principle": p, "name": n, "full": ent["name"], "d": load_design(p, n), "at": ent.get("at")})
+    return out
+
+
+def pick(resolved, principle):
+    for r in resolved:
+        if r["principle"] == principle:
+            return r
+    return None
+
+
+def check_line(n, item, theme):
+    """行 n の項目 treat と、同じ行の他の項目の組み合わせの検査（止める）。item は正規化済みの行の項目"""
+    from look import LookError
+
+    ents = item["treat"]
+    res = resolve(ents)
+    if theme is None:
+        raise LookError(f"direction: 行{n} の treat はテーマを使う曲でだけ使えます（配色の bg・text・sub から色を決め、字の大きさと下限 60px の検査を同じ経路で行う）")
+    layout = item.get("layout")
+    ent = item.get("entrance", "cut")
+    fill, edge, mark, warp = pick(res, "fill"), pick(res, "edge"), pick(res, "mark"), pick(res, "warp")
+    if layout in kinetic_layout.PRINCIPLES:
+        raise LookError(f"direction: 行{n} の treat は構図の原理（layout: {layout}）の行には掛けません（面・札・区画と字の加工が重なる。この組み合わせは未対応）")
+    vertical = layout == "vertical"
+    for r in res:
+        if vertical and r["d"]["vertical"] in ("none", "swap", "rotate"):
+            raise LookError(f"direction: 行{n} の treat '{r['full']}' は縦組みの行（layout: vertical）には掛けません（縦組みでの扱い {r['d']['vertical']} は未実装）")
+    if mark is not None and layout not in (None, "center", "left", "right", "diagonal"):
+        raise LookError(f"direction: 行{n} の treat '{mark['full']}' は layout: center・left・right・diagonal の行だけに掛けます（書いたのは {layout}。字が道や弧に沿う行では行の矩形が定まらない）")
+    if warp is not None and layout not in (None, "center", "left", "right", "diagonal"):
+        raise LookError(f"direction: 行{n} の treat '{warp['full']}' は layout: center・left・right・diagonal の行だけに掛けます（書いたのは {layout}）")
+    if fill is not None:
+        if ent == "karaoke":
+            raise LookError(f"direction: 行{n} の treat '{fill['full']}'（字の面の塗り）は karaoke の行には掛けません（未点灯の濃さの基準が崩れる）")
+        if item.get("ink") is not None:
+            raise LookError(f"direction: 行{n} の treat '{fill['full']}' と ink（読み字の質感）は一緒に書けません（どちらも字の面を置き換える。fill/kasure・fill/dots が ink の別名です）")
+        if edge is not None and edge["d"].get("core") == "bg":
+            raise LookError(f"direction: 行{n} の treat '{edge['full']}'（面が地の色の縁）と '{fill['full']}'（面の塗り）は組めません（面が無いので塗る所が無い）")
+    if mark is not None:
+        if ent in ("stamp", "scatter", "neon"):
+            raise LookError(f"direction: 行{n} の treat '{mark['full']}' は入り {ent} と一緒に使えません（判子の枠・字の乱れ・光が線や面と重なる）")
+        if item.get("hold") == "carry" and mark["d"].get("tool") != "glyph_mark":
+            raise LookError(f"direction: 行{n} の treat '{mark['full']}' は hold: carry と一緒に使えません（字だけが動いて、線や面が付いて行かない）")
+        if mark["name"] == "bouten":
+            if ent != "karaoke":
+                raise LookError(f"direction: 行{n} の treat 'mark/bouten' は entrance: karaoke の行だけに書けます（傍点は点灯に連れて灯る）")
+            if item.get("bouten"):
+                raise LookError(f"direction: 行{n} の bouten と treat 'mark/bouten' は同じものです（片方だけ書く）")
+    if warp is not None and ent in ("stamp", "scatter"):
+        raise LookError(f"direction: 行{n} の treat '{warp['full']}' は入り {ent} と一緒に使えません（判子の枠・並びの乱しが字の位置と重なる）")
+    if warp is not None and warp["name"] == "cut_shift" and ent in ("mask",):
+        raise LookError(f"direction: 行{n} の treat 'warp/cut_shift' は入り mask と一緒に使えません（切り抜きの位置が割れ目とずれる）")
+    return res
+
+
+# ---------------------------------------------------------------------------
+# 色
+
+def make_pal(text, bg, accent, stroke, sub=None):
+    """色の辞書 {"text","bg","accent","stroke","sub"}（'#RRGGBB'）。sub が配色に無いときは SUB_FALLBACK の混色で代用する"""
+    pal = {"text": text, "bg": bg, "accent": accent, "stroke": stroke}
+    pal["sub"] = sub if sub else _hexs(color(SUB_FALLBACK_SPEC, pal))
+    return pal
+
+
+SUB_FALLBACK_SPEC = {"mix": list(SUB_FALLBACK)}
+
+
+def _hexs(rgb):
+    return "#%02X%02X%02X" % tuple(int(v) for v in rgb)
+
+
+def color(spec, pal):
+    """色の指定 → (r, g, b)。pal は make_pal の辞書"""
+    if isinstance(spec, dict):
+        a, b, k = spec["mix"]
+        ca, cb = color(a, pal), color(b, pal)
+        return tuple(int(round(ca[i] + (cb[i] - ca[i]) * k)) for i in range(3))
+    if spec in ROLES:
+        return kinetic_layout.to_rgb(pal[spec])
+    return kinetic_layout._hex_rgb(spec)
+
+
+def contrast(a, b):
+    return kinetic_layout.contrast(a, b)
+
+
+def is_light(rgb):
+    return kinetic_layout._lum(tuple(rgb)) > 0.4
+
+
+# ---------------------------------------------------------------------------
+# 距離変換（縁・影の丸みを出す。numpy だけ）
+
+def _edt(mask, R):
+    """各画素から最も近い True の画素までの距離（px）。R を超える所は R+1 以上。mask は 2 次元の bool。2回の縦横の走査で正確なユークリッド距離になる（半径 R まで）"""
+    inf = float((R + 1) ** 2 * 4)
+    f = np.where(mask, 0.0, inf)
+    g = f.copy()
+    for k in range(1, R + 1):
+        s = float(k * k)
+        np.minimum(g[k:, :], f[:-k, :] + s, out=g[k:, :])
+        np.minimum(g[:-k, :], f[k:, :] + s, out=g[:-k, :])
+    d = g.copy()
+    for k in range(1, R + 1):
+        s = float(k * k)
+        np.minimum(d[:, k:], g[:, :-k] + s, out=d[:, k:])
+        np.minimum(d[:, :-k], g[:, k:] + s, out=d[:, :-k])
+    return np.sqrt(d)
+
+
+def _shift(a, dx, dy):
+    """配列を (dx, dy) だけずらす（はみ出した所は捨て、空いた所は 0）"""
+    out = np.zeros_like(a)
+    h, w = a.shape
+    x0, x1 = max(dx, 0), min(w + dx, w)
+    y0, y1 = max(dy, 0), min(h + dy, h)
+    if x1 > x0 and y1 > y0:
+        out[y0:y1, x0:x1] = a[y0 - dy:y1 - dy, x0 - dx:x1 - dx]
+    return out
+
+
+# ---------------------------------------------------------------------------
+# edge（字の縁を重ねる）
+
+def edge_pad(d, size):
+    """縁が字の外へ出る量（整数 px。画像の四辺に同じだけ足す）。縁を足しても画像の中心（＝字の位置）が動かない"""
+    cum, shifted = 0.0, 0.0
+    for ln in d["lines"]:
+        p = num(ln["px"], size)
+        if ln.get("inset"):
+            continue
+        if ln.get("dx") or ln.get("dy"):
+            shifted = max(shifted, p / 2 + max(abs(ln.get("dx", 0)), abs(ln.get("dy", 0))))
+        else:
+            cum += p
+    return int(math.ceil(max(cum, shifted))) + 2
+
+
+def _apply_pattern_dash(ring, dash):
+    h, w = ring.shape
+    yy, xx = np.mgrid[0:h, 0:w]
+    a, b = dash
+    return ring * (((xx + yy) % (a + b)) < a)
+
+
+def bake_edge(face, sil, d, pal, size):
+    """縁を焼く。face＝字の面（RGBA。fill を掛けた後）、sil＝縁の元になる字の形（L。fill を掛ける前）。
+    戻り値 (画像 RGBA, 縁を含む穴のない形 L, pad)。画像は四辺に pad ずつ広がる。縁は字の外側に隣り合って重ねる（lines は外側から内側の順）。
+    ずらした縁（dx・dy）は字の輪郭を中心にした帯を動かした写し。inset は内側に引く線"""
+    pad = edge_pad(d, size)
+    fw, fh = face.size
+    W2, H2 = fw + 2 * pad, fh + 2 * pad
+    m = np.zeros((H2, W2), dtype=np.float64)
+    m[pad:pad + fh, pad:pad + fw] = np.asarray(sil, dtype=np.float64) / 255.0
+    B = m >= 0.5
+    R = pad + 2
+    d_ink = _edt(B, R)                 # 外：字の画素までの距離（字の中は 0）
+    d_bg = _edt(~B, R)                 # 内：地の画素までの距離
+    sd = np.where(B, -(d_bg - 0.5), d_ink - 0.5)       # 輪郭が 0・外が正
+    p_list = [num(ln["px"], size) for ln in d["lines"]]
+    # 隣り合う縁の外側の位置（外側の本から内側の本の順に、いちばん内側が字に接する）
+    out_lines = [(i, ln) for i, ln in enumerate(d["lines"]) if not ln.get("inset") and not ln.get("dx") and not ln.get("dy")]
+    inner_edge = 0.0
+    spans = {}
+    for i, ln in reversed(out_lines):
+        spans[i] = (inner_edge, inner_edge + p_list[i])
+        inner_edge += p_list[i]
+    layers = []
+    union = m.copy()                    # 字の形＋縁の外側（影の元になる、穴のない形）
+    for i, ln in enumerate(d["lines"]):
+        col = color(ln["color"], pal)
+        if ln.get("inset"):
+            continue
+        if i in spans:
+            r0, r1 = spans[i]
+            cov = np.clip(r1 - sd + 0.0, 0.0, 1.0) * (1.0 - np.clip(r0 - sd + 0.0, 0.0, 1.0))
+            cov = cov * (sd > -0.5)
+            cov = cov * (1.0 - m)
+        else:
+            p = p_list[i]
+            cov = np.clip(p / 2.0 + 0.5 - np.abs(sd), 0.0, 1.0)
+            cov = _shift(cov, int(ln.get("dx", 0)), int(ln.get("dy", 0)))
+        if ln.get("dash"):
+            cov = _apply_pattern_dash(cov, ln["dash"])
+        layers.append((col, cov))
+        union = np.maximum(union, cov)
+    canvas = Image.new("RGBA", (W2, H2), (0, 0, 0, 0))
+    for col, cov in layers:
+        layer = Image.new("RGBA", (W2, H2), tuple(col) + (0,))
+        layer.putalpha(Image.fromarray(np.clip(cov * 255.0 + 0.5, 0, 255).astype(np.uint8), "L"))
+        canvas = Image.alpha_composite(canvas, layer)
+    core = d.get("core")
+    if core is not None:
+        c = color(core, pal)
+        facelayer = Image.new("RGBA", (W2, H2), tuple(c) + (0,))
+        facelayer.putalpha(Image.fromarray(np.clip(m * 255.0 + 0.5, 0, 255).astype(np.uint8), "L"))
+    else:
+        facelayer = Image.new("RGBA", (W2, H2), (0, 0, 0, 0))
+        facelayer.paste(face, (pad, pad))
+    canvas = Image.alpha_composite(canvas, facelayer)
+    for i, ln in enumerate(d["lines"]):
+        if not ln.get("inset"):
+            continue
+        p = p_list[i]
+        col = color(ln["color"], pal)
+        depth0, depth1 = p, 2 * p                       # 輪郭の内側 p〜2p の帯
+        band = np.clip(-sd - depth0 + 0.5, 0.0, 1.0) * (1.0 - np.clip(-sd - depth1 + 0.5, 0.0, 1.0)) * (sd < 0)
+        layer = Image.new("RGBA", (W2, H2), tuple(col) + (0,))
+        layer.putalpha(Image.fromarray(np.clip(band * 255.0 + 0.5, 0, 255).astype(np.uint8), "L"))
+        # 面（字の形）の中にだけ引く：面の不透明度を掛ける
+        la = ImageChops.multiply(layer.getchannel("A"), canvas.getchannel("A"))
+        layer.putalpha(la)
+        canvas = Image.alpha_composite(canvas, layer)
+    sil_out = Image.fromarray(np.clip(union * 255.0 + 0.5, 0, 255).astype(np.uint8), "L")
+    return canvas, sil_out, pad
+
+
+# ---------------------------------------------------------------------------
+# fill（字の面の塗り）
+
+def fill_ink(d, pal, parity=0):
+    """fill の意匠 → ink の辞書（kinetic_points.ink_alpha / ink_rgba に渡す。_Sprites.inked が受ける）。値はタプルにして鍵にできる形"""
+    mode = d["mode"]
+    ink = {"mode": mode}
+    if mode == "kasure":
+        ink["amount"] = d.get("amount", 0.2)
+    elif mode == "dots":
+        ink["pitch"] = d.get("pitch", 4)
+    elif mode == "stripes":
+        ink.update(pitch=d.get("pitch", 6), duty=d.get("duty", 0.78), deg=d.get("deg", 90))
+    elif mode == "hatch":
+        ink.update(pitch=d.get("pitch", 14), duty=d.get("duty", 0.58))
+    elif mode == "grad_v":
+        ink.update(lo=d.get("lo", 0.65), hi=d.get("hi", 1.0))
+    elif mode == "grad_sweep":
+        ink.update(lo=d.get("lo", 0.62), hi=d.get("hi", 1.0), width=d.get("width", 0.38), at=d.get("at", 0.45))
+    elif mode == "split":
+        ink.update(split_at=d.get("split_at", 0.52), colors=tuple(tuple(color(c, pal)) for c in d["colors"]))
+    else:
+        ink["color"] = tuple(color(d["colors"][parity % 2], pal))
+    return ink
+
+
+def fill_period(d):
+    """周期のある塗りの1周期（px。移動平均の窓）。周期の無い塗り（階調・二色）は 1"""
+    if "period" in d:
+        return int(d["period"])
+    m = d["mode"]
+    if m in ("stripes", "hatch", "dots"):
+        return int(d.get("pitch", {"stripes": 6, "hatch": 14, "dots": 4}[m]))
+    if m == "kasure":
+        return 8
+    return 1
+
+
+# ---------------------------------------------------------------------------
+# shadow（字の影）
+
+def shadow_step(d, size):
+    return max(num(d.get("step_px", 8), size), float(d.get("step_min", 0)))
+
+
+def shadow_extent(d, size):
+    """影が字の外へ出る量 (左, 上, 右, 下)（px）。extra_px を書いた意匠はそれ"""
+    if "extra_px" in d:
+        return tuple(num(v, size) for v in d["extra_px"])
+    step = shadow_step(d, size)
+    n = int(d.get("steps", 1))
+    mode = d["mode"]
+    dx, dy = float(d.get("dx", 0)), float(d.get("dy", 0))
+    L = step * (n if mode in ("stack", "extrude") else 1)
+    b = 3.0 * float(d.get("blur", 0)) if mode == "blur" else 0.0
+    return (max(-dx, 0) * L + b, max(-dy, 0) * L + b, max(dx, 0) * L + b, max(dy, 0) * L + b)
+
+
+def shadow_pad(d, size):
+    """影の画像の四辺に足す量（整数 px。字の中心が動かないように左右・上下をそれぞれ対称にする）"""
+    l, t, r, b = shadow_extent(d, size)
+    return int(math.ceil(max(l, r))) + 3, int(math.ceil(max(t, b))) + 3
+
+
+def bake_shadow(glyph, sil, d, pal, size, key=()):
+    """影の画像を焼く（字ごとに1枚。字の下に毎フレーム1回貼る）。glyph＝edge・fill を掛けた後の字（RGBA）、sil＝fill を掛ける前の形（L）。
+    戻り値は RGBA。画像の中心が字の中心（四辺に shadow_pad ずつ足す）。向きは字の画像と一緒に傾く（字の局所の座標）"""
+    gw, gh = glyph.size
+    px, py = shadow_pad(d, size)
+    W2, H2 = gw + 2 * px, gh + 2 * py
+    mode = d["mode"]
+    alpha = float(d.get("alpha", 1.0))
+    step = shadow_step(d, size)
+    dx, dy = float(d.get("dx", 0)), float(d.get("dy", 0))
+    if mode == "reflection":
+        flip = glyph.transpose(Image.FLIP_TOP_BOTTOM)
+        gap = int(round(num(d.get("step_px", "size*0.08"), size)))
+        out = Image.new("RGBA", (W2, H2), (0, 0, 0, 0))
+        top = py + gh + gap
+        out.paste(flip, (px, top))
+        a = np.asarray(out.getchannel("A"), dtype=np.float64) / 255.0
+        if d.get("fade", True):
+            ramp = np.clip(1.0 - (np.arange(H2) - top) / max(gh, 1), 0.0, 1.0)[:, None]
+            a = a * ramp
+        out.putalpha(Image.fromarray(np.clip(a * alpha * 255.0 + 0.5, 0, 255).astype(np.uint8), "L"))
+        return out
+    s = np.zeros((H2, W2), dtype=np.float64)
+    s[py:py + gh, px:px + gw] = np.asarray(sil, dtype=np.float64) / 255.0
+    n = int(d.get("steps", 1))
+    if mode in ("stack", "extrude"):
+        acc = np.zeros_like(s)
+        for k in range(1, n + 1):
+            acc = np.maximum(acc, _shift(s, int(round(dx * step * k)), int(round(dy * step * k))))
+        a = acc
+    else:
+        a = _shift(s, int(round(dx * step)), int(round(dy * step)))
+        if mode == "blur" and d.get("blur", 0) > 0:
+            img = Image.fromarray(np.clip(a * 255.0 + 0.5, 0, 255).astype(np.uint8), "L").filter(ImageFilter.GaussianBlur(float(d["blur"])))
+            a = np.asarray(img, dtype=np.float64) / 255.0
+    if d.get("ink"):
+        img = Image.fromarray(np.clip(a * 255.0 + 0.5, 0, 255).astype(np.uint8), "L")
+        img = kinetic_points.ink_alpha(img, d["ink"], ("shadow",) + tuple(key) + (W2, H2))
+        a = np.asarray(img, dtype=np.float64) / 255.0
+    col = color(d.get("color", "text"), pal)
+    out = Image.new("RGBA", (W2, H2), tuple(col) + (0,))
+    out.putalpha(Image.fromarray(np.clip(a * alpha * 255.0 + 0.5, 0, 255).astype(np.uint8), "L"))
+    return out
+
+
+# ---------------------------------------------------------------------------
+# warp（字ごとの静止した変形）
+
+def _is_member(per, flat, ch):
+    if per in ("all", "alt", "wave"):
+        return True
+    if per == "head":
+        return flat == 0
+    import kinetic_fx
+    return kinetic_fx._is_kanji(ch) if per == "kanji" else not kinetic_fx._is_kanji(ch)
+
+
+def warp_params(d, flat, ch, size):
+    """1字の変形 {"k": 大きさの倍率, "sx", "sy", "shear", "deg": 傾き（度。反時計回りが正）, "dy": 下へずらす量 px, "cut": None か (位置, ずれ px, 隙間 px)}。
+    size は行の字の大きさ（"size*0.14" の基準）。掛からない字は恒等"""
+    out = {"k": 1.0, "sx": 1.0, "sy": 1.0, "shear": 0.0, "deg": 0.0, "dy": 0.0, "cut": None}
+    per = d["per"]
+    if per == "head":
+        if flat == 0:
+            out["k"] = float(d.get("size_k", 1.0))
+        else:
+            out["dy"] = num(d.get("dy", 0), size)
+        return out
+    if not _is_member(per, flat, ch):
+        return out
+    sgn = 1.0 if flat % 2 == 0 else -1.0
+    if per == "wave":
+        out["k"] = 1.0 + float(d["amp"]) * math.sin(2 * math.pi * flat / float(d["period"]))
+    else:
+        out["k"] = float(d.get("size_k", 1.0))
+    out["sx"], out["sy"], out["shear"] = float(d.get("sx", 1.0)), float(d.get("sy", 1.0)), float(d.get("shear", 0.0))
+    if per == "alt":
+        out["deg"] = sgn * float(d.get("deg", 0.0))
+        out["dy"] = -sgn * num(d.get("dy", 0), size)           # 偶数番目が上・奇数番目が下
+    else:
+        out["deg"] = float(d.get("deg", 0.0))
+        out["dy"] = num(d.get("dy", 0), size)
+    if d.get("dx") is not None and d.get("at") is not None:
+        out["cut"] = (float(d["at"]), num(d["dx"], size), num(d.get("gap", 0), size))
+    return out
+
+
+def warp_is_identity(p):
+    return (p["k"] == 1.0 and p["sx"] == 1.0 and p["sy"] == 1.0 and p["shear"] == 0.0 and p["deg"] == 0.0 and p["dy"] == 0.0 and p["cut"] is None)
+
+
+def warp_sprite(img, l, t, adv, p):
+    """字のスプライトに、画の変形（平体・長体・斜体・断ち切り）を焼く。戻り値 (画像, l, t, 送り)。傾き（deg）と下へのずらし（dy）は字の置き方で扱う（ここでは焼かない）。
+    横は字の枠（送り）の左端を基準に倍にする（l と送りを sx 倍）、縦は字の中心を保つ。斜体・断ち切りは画像の四辺に余白を足して中心を保つ"""
+    sx, sy = p["sx"], p["sy"]
+    if sx != 1.0 or sy != 1.0:
+        w, h = img.size
+        nw, nh = max(int(round(w * sx)), 1), max(int(round(h * sy)), 1)
+        img = img.resize((nw, nh), Image.LANCZOS)
+        l = l * sx
+        t = t + (h - nh) / 2.0
+        adv = adv * sx
+    if p["shear"]:
+        w, h = img.size
+        s = p["shear"]
+        pad = int(math.ceil(abs(s) * h / 2.0)) + 1
+        out = Image.new("RGBA", (w + 2 * pad, h), (0, 0, 0, 0))
+        # x_dst = x_src + s * (y_src - h/2)（y は下向き。s が負だと上が右へ寄る＝右へ傾く）。PIL は dst から src を引くので x_src = x_dst - s*(y - h/2) - s*0
+        out = img.transform((w + 2 * pad, h), Image.AFFINE, (1, -s, -pad + s * h / 2.0, 0, 1, 0), resample=Image.BICUBIC)
+        img, l = out, l - pad
+    if p["cut"]:
+        at, shift, gap = p["cut"]
+        w, h = img.size
+        pad = int(math.ceil(shift)) + 1
+        y_cut = int(round(h * at))
+        up = Image.new("RGBA", (w + 2 * pad, h), (0, 0, 0, 0))
+        up.paste(img.crop((0, 0, w, y_cut)), (pad + int(round(shift)), 0))
+        dn = Image.new("RGBA", (w + 2 * pad, h), (0, 0, 0, 0))
+        dn.paste(img.crop((0, y_cut, w, h)), (pad - int(round(shift)), y_cut))
+        out = Image.alpha_composite(up, dn)
+        if gap > 0:
+            a = np.asarray(out.getchannel("A")).copy()
+            g0, g1 = int(round(y_cut - gap / 2.0)), int(round(y_cut + gap / 2.0))
+            a[max(g0, 0):max(g1, 0), :] = 0
+            out.putalpha(Image.fromarray(a, "L"))
+        img, l = out, l - pad
+    return img, l, t, adv
+
+
+def warp_extent(d, size):
+    """warp が字の外へ出す量 (左, 上, 右, 下)（幅の増減は warp_chars の幅で見る）"""
+    x = y = 0.0
+    if d.get("shear"):
+        x = abs(d["shear"]) * size * 0.5 + 1
+    if d.get("deg"):
+        x = max(x, math.sin(math.radians(abs(d["deg"]))) * size * 0.5)
+        y = max(y, math.sin(math.radians(abs(d["deg"]))) * size * 0.5)
+    if d["per"] == "alt" and d.get("dy") is not None:
+        y = max(y, abs(num(d["dy"], size)))
+    if d["per"] == "wave":
+        y = max(y, float(d["amp"]) * size * 0.5)
+    if d["per"] == "head":
+        y = max(y, (float(d.get("size_k", 1.0)) - 1.0) * size)
+        y = max(y, abs(num(d.get("dy", 0), size)))
+    if d.get("dx") is not None:
+        x = max(x, abs(num(d["dx"], size)))
+    return (x, y, x, y)
+
+
+# ---------------------------------------------------------------------------
+# mark（字・行に添える線と面）。道具は4つ：rule（罫）・band（帯）・enclose（囲み）・glyph_mark（1字の印）。
+# 層として組む（kinetic_layout._layer と同じ形：id・build・x0〜y1（行の座標＝アンカーからの相対）・z）。出入りは構図の面と同じ（行の頭から全部が出て、退場は字と同じ掛け率）
+
+class MarkCtx:
+    """mark の位置を決める材料。座標は行の座標（アンカーからの相対。字の cx・cy と同じ）。
+    glyphs：[{"flat","ch","cx","cy","w","h"}]（静止した位置の字の画像の枠）、rows：行（段）ごとの字の並び。size：行の字の大きさ"""
+
+    def __init__(self, cut_index, glyphs, rows, size, pal, anchor, font, key_flats, at_flats, em_of_row=None):
+        self.cut_index = cut_index
+        self.glyphs = glyphs
+        self.rows = rows
+        self.size = float(size)
+        self.pal = pal
+        self.anchor = anchor
+        self.font = font
+        self.key_flats = key_flats
+        self.at_flats = at_flats
+
+    def row_box(self, r):
+        gs = [g for g in self.glyphs if g["row"] == r]
+        if not gs:
+            return None
+        x0, x1 = min(g["cx"] - g["w"] / 2 for g in gs), max(g["cx"] + g["w"] / 2 for g in gs)
+        iy0, iy1 = min(g["cy"] - g["h"] / 2 for g in gs), max(g["cy"] + g["h"] / 2 for g in gs)
+        cyc = sum(g["cy"] for g in gs) / len(gs)
+        em0, em1 = cyc - self.size / 2.0, cyc + self.size / 2.0
+        return {"x0": x0, "x1": x1, "ink_y0": iy0, "ink_y1": iy1, "em_y0": em0, "em_y1": em1, "y0": min(iy0, em0), "y1": max(iy1, em1)}
+
+    def block_box(self):
+        bs = [b for b in (self.row_box(r) for r in range(self.rows)) if b]
+        return {"x0": min(b["x0"] for b in bs), "x1": max(b["x1"] for b in bs), "y0": min(b["y0"] for b in bs), "y1": max(b["y1"] for b in bs)}
+
+
+class _Sheet:
+    """行の座標の箱 (x0,y0)-(x1,y1) に、余白 m をつけた透明な画像。SS 倍で描いて縮める"""
+
+    def __init__(self, x0, y0, x1, y1, m, rgb):
+        self.ox, self.oy = x0 - m, y0 - m
+        self.w, self.h = int(math.ceil(x1 - x0)) + 2 * m, int(math.ceil(y1 - y0)) + 2 * m
+        self.m = m
+        self.rgb = tuple(rgb)
+        self.img = Image.new("RGBA", (self.w * SS, self.h * SS), self.rgb + (0,))
+        self.d = ImageDraw.Draw(self.img)
+
+    def P(self, x, y):
+        return ((x - self.ox) * SS, (y - self.oy) * SS)
+
+    def rect(self, x0, y0, x1, y1, alpha, rgb=None):
+        a, b = self.P(x0, y0), self.P(x1, y1)
+        self.d.rectangle([a[0], a[1], b[0] - 1, b[1] - 1], fill=tuple(rgb or self.rgb) + (int(round(255 * alpha)),))
+
+    def ring(self, cx, cy, rx, ry, px, alpha):
+        a, b = self.P(cx - rx, cy - ry), self.P(cx + rx, cy + ry)
+        self.d.ellipse([a[0], a[1], b[0], b[1]], outline=self.rgb + (int(round(255 * alpha)),), width=max(int(round(px * SS)), 1))
+
+    def disc(self, cx, cy, r, alpha):
+        a, b = self.P(cx - r, cy - r), self.P(cx + r, cy + r)
+        self.d.ellipse([a[0], a[1], b[0], b[1]], fill=self.rgb + (int(round(255 * alpha)),))
+
+    def text(self, x, y, s, font, alpha):
+        p = self.P(x, y)
+        self.d.text(p, s, font=font, fill=self.rgb + (int(round(255 * alpha)),), anchor="mm")
+
+    def done(self):
+        return self.img.resize((self.w, self.h), Image.LANCZOS), self.m
+
+
+def _digest(*parts):
+    import hashlib
+    return hashlib.md5(repr(parts).encode("utf-8")).hexdigest()[:12]
+
+
+def _pad4(pad, size):
+    if isinstance(pad, list):
+        return [num(p, size) for p in pad]
+    p = num(pad, size) if pad is not None else 0.0
+    return [p, p, p, p]
+
+
+def mark_extent(d, size):
+    """mark が字の外へ出る量 (左, 上, 右, 下)。行の幅・高さの見積もりに足す。字の枠（size 四方）の外へ出る分"""
+    if "extra_px" in d:
+        return tuple(num(v, size) for v in d["extra_px"])
+    tool = d["tool"]
+    px = num(d.get("px", 0), size) if "px" in d else 0.0
+    if tool == "rule":
+        sides = d["sides"]
+        pad = _pad4(d.get("pad", 0), size)
+        if len(sides) >= 2 and "left" not in sides and "right" not in sides:      # 天地の罫
+            return (0.0, pad[1] + px if "top" in sides else 0.0, 0.0, pad[3] + px if "bottom" in sides else 0.0)
+        if "left" in sides or "right" in sides:                                    # 箱
+            return (pad[0] + px, pad[1] + px, pad[2] + px, pad[3] + px)
+        if "mid" in sides:
+            return (0.0, 0.0, 0.0, 0.0)
+        return (0.0, 0.0, 0.0, pad[3] + px) if "bottom" in sides else (0.0, pad[1] + px, 0.0, 0.0)
+    if tool == "band":
+        pad = _pad4(d.get("pad", 0), size)
+        top, bottom = float(d["top"]), float(d["bottom"])
+        return (pad[0], max(0.0, -top) * size, pad[2], max(0.0, bottom - 1.0) * size)
+    if tool == "enclose":
+        pad = num(d.get("pad", 0), size)
+        if d["shape"] == "ellipse":
+            e = pad + px / 2.0
+            return (e, e, e, e)
+        e = pad + px
+        return (e, e, e, e)
+    r = num(d.get("r", 0), size) if "r" in d else 0.0
+    if d["shape"] == "disc":
+        e = max(0.0, r - size / 2.0)
+        return (e, e, e, e)
+    if d["shape"] == "num":
+        e = max(0.0, abs(num(d.get("dy", 0), size)) + float(d.get("size_k", 0.2)) * size / 2.0 - size / 2.0)
+        return (e, e, e, e)
+    return (0.0, 0.0, 0.0, 0.0)
+
+
+def mark_layers(d, name, mc):
+    """mark の意匠 → 層の並び。層は {"id","build","x0","y0","x1","y1","z"}。bouten は layers を持たない（描画器の傍点が描く）"""
+    tool = d["tool"]
+    size = mc.size
+    pal = mc.pal
+    col = color(d.get("color", "text"), pal)
+    alpha = float(d.get("alpha", 1.0))
+    layers = []
+
+    def add(key, x0, y0, x1, y1, m, drawer, rgb, z):
+        sig = _digest(mc.cut_index, name, key, round(x0, 1), round(y0, 1), round(x1, 1), round(y1, 1), tuple(rgb), alpha)
+
+        def build():
+            sh = _Sheet(x0, y0, x1, y1, m, rgb)
+            drawer(sh)
+            return sh.done()
+
+        layers.append({"id": f"treat:{sig}", "build": build, "x0": float(x0), "y0": float(y0), "x1": float(x1), "y1": float(y1), "z": z})
+
+    if tool == "rule":
+        sides = d["sides"]
+        px = max(num(d.get("px", 2), size), 1.0)
+        pad = _pad4(d.get("pad", 0), size)
+        blockwise = ("left" in sides or "right" in sides) or ("top" in sides and "bottom" in sides)
+        ln = d.get("len", "row")
+        full = ln == "full"
+        regions = [mc.block_box()] if blockwise else [mc.row_box(r) for r in range(mc.rows)]
+        for bi, b in enumerate([b for b in regions if b]):
+            if full:
+                x0, x1 = -mc.anchor[0], W - mc.anchor[0]
+            elif ln == "row":
+                x0, x1 = b["x0"] - (pad[0] if blockwise else 0), b["x1"] + (pad[2] if blockwise else 0)
+            else:
+                half = num(ln, size) / 2.0
+                x0, x1 = (b["x0"] + b["x1"]) / 2 - half, (b["x0"] + b["x1"]) / 2 + half
+            segs = []                                  # (x0, y0, x1, y1)
+            top_y, bot_y = b["y0"] - pad[1] - px, b["y1"] + pad[3]
+            if "bottom" in sides:
+                segs.append((x0, bot_y, x1, bot_y + px))
+            if "top" in sides:
+                segs.append((x0, top_y, x1, top_y + px))
+            if "mid" in sides:
+                yy = b["em_y0"] + float(d.get("at", 0.55)) * size if "em_y0" in b else (b["y0"] + b["y1"]) / 2
+                segs.append((x0, yy - px / 2, x1, yy + px / 2))
+            if "left" in sides:
+                segs.append((x0, top_y, x0 + px, bot_y + px))
+            if "right" in sides:
+                segs.append((x1 - px, top_y, x1, bot_y + px))
+            lx0, ly0 = min(s[0] for s in segs), min(s[1] for s in segs)
+            lx1, ly1 = max(s[2] for s in segs), max(s[3] for s in segs)
+
+            def drawer(sh, segs=segs):
+                for s in segs:
+                    sh.rect(s[0], s[1], s[2], s[3], alpha)
+
+            add((bi, tuple(sides)), lx0, ly0, lx1, ly1, 2, drawer, col, "over")
+    elif tool == "band":
+        pad = _pad4(d.get("pad", 0), size)
+        top, bottom = float(d["top"]), float(d["bottom"])
+        z = "under" if d.get("under", True) else "over"
+        lpx = num(d.get("line_px", 0), size) if d.get("line_px") is not None else 0.0
+        for r in range(mc.rows):
+            b = mc.row_box(r)
+            if not b:
+                continue
+            y0, y1 = b["em_y0"] + top * size, b["em_y0"] + bottom * size
+            x0, x1 = b["x0"] - pad[0], b["x1"] + pad[2]
+
+            def drawer(sh, x0=x0, y0=y0, x1=x1, y1=y1):
+                sh.rect(x0, y0, x1, y1, alpha)
+                if lpx > 0:
+                    sh.rect(x0, y0, x1, y0 + lpx, 1.0)
+
+            add((r, top, bottom), x0, y0, x1, y1, 2, drawer, col, z)
+    elif tool == "enclose":
+        px = max(num(d.get("px", 3), size), 1.0)
+        pad = num(d.get("pad", 0), size)
+        if d["shape"] == "ellipse":
+            for flat in mc.at_flats:
+                g = next((g for g in mc.glyphs if g["flat"] == flat), None)
+                if g is None:
+                    continue
+                rx = ry = size / 2.0 + pad
+                cx, cy = g["cx"], g["cy"]
+
+                def drawer(sh, cx=cx, cy=cy, rx=rx, ry=ry):
+                    sh.ring(cx, cy, rx, ry, px, alpha)
+
+                e = rx + px
+                add(("o", flat), cx - e, cy - e, cx + e, cy + e, 2, drawer, col, "over")
+        else:
+            b = mc.block_box()
+            ln = max(num(d.get("len", "size*0.5"), size), px * 2)
+            x0, y0, x1, y1 = b["x0"] - pad, b["y0"] - pad, b["x1"] + pad, b["y1"] + pad
+            segs = [(x0, y0, x0 + ln, y0 + px), (x0, y0, x0 + px, y0 + ln), (x1 - ln, y1 - px, x1, y1), (x1 - px, y1 - ln, x1, y1)]
+
+            def drawer(sh, segs=segs):
+                for s in segs:
+                    sh.rect(s[0], s[1], s[2], s[3], alpha)
+
+            add(("kagi",), x0, y0, x1, y1, 2, drawer, col, "over")
+    else:       # glyph_mark
+        shape = d["shape"]
+        on = d.get("on", "all")
+        flats = [g["flat"] for g in mc.glyphs] if on == "all" else (mc.key_flats if on == "key" else mc.at_flats)
+        if shape == "disc":
+            r = num(d.get("r", "size*0.62"), size)
+            for flat in flats:
+                g = next((g for g in mc.glyphs if g["flat"] == flat), None)
+                if g is None:
+                    continue
+                cx, cy = g["cx"], g["cy"]
+
+                def drawer(sh, cx=cx, cy=cy):
+                    sh.disc(cx, cy, r, alpha)
+
+                add(("disc", flat), cx - r, cy - r, cx + r, cy + r, 2, drawer, col, "under")
+        elif shape == "num":
+            fs = max(int(round(float(d.get("size_k", 0.22)) * size)), 8)
+            f = mc.font(fs)
+            dy = num(d.get("dy", "size*-0.70"), size) if "dy" in d else -0.7 * size
+            items = [(g["flat"], g["cx"] + 0.28 * size, g["cy"] + dy) for g in mc.glyphs if on == "all" or g["flat"] in flats]
+            if items:
+                x0, x1 = min(i[1] for i in items) - fs, max(i[1] for i in items) + fs
+                y0, y1 = min(i[2] for i in items) - fs, max(i[2] for i in items) + fs
+
+                def drawer(sh, items=items):
+                    for flat, x, y in items:
+                        sh.text(x, y, str(flat + 1), f, alpha)
+
+                add(("num", len(items)), x0, y0, x1, y1, 2, drawer, col, "over")
+    return layers
+
+
+def mark_invert_flats(d, glyph_flats, at_flats):
+    """字の色を地の色にする字（reverse＝全部、spot＝at の字）。なければ空"""
+    if d.get("invert_text"):
+        return set(glyph_flats)
+    if d.get("invert"):
+        return set(at_flats)
+    return set()
+
+
+# ---------------------------------------------------------------------------
+# 検査と測定
+
+def stroke_px_of(font, size):
+    """その書体・大きさの字の線幅の目安（px）。「一」の太さ（中央の列で不透明な画素の数）。パターン系の塗り・袋文字などが成り立つかの目安（STROKE_OK_PX）"""
+    f = font
+    l, t, r, b = f.getbbox("一")
+    w, h = max(r - l, 1), max(b - t, 1)
+    im = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(im).text((-l, -t), "一", font=f, fill=255)
+    a = np.asarray(im)
+    col = a[:, w // 2]
+    return float((col > 127).sum())
+
+
+def _box_mean(a, k):
+    k = max(int(k), 1)
+    if k % 2 == 0:
+        k += 1
+    im = Image.fromarray(np.clip(a * 255.0, 0, 255).astype(np.uint8), "L")
+    return np.asarray(im.filter(ImageFilter.BoxBlur(k // 2)), dtype=np.float64) / 255.0
+
+
+def fill_contrast(sprite, sil, bg_rgb, fg_rgb, worst_shift, period):
+    """fill を掛けた字の比（測り方：字の内側の合成色と、最悪の地との比）。字の内側（元の不透明度 > 0.95）だけで、
+    画素ごとの最小の比と、周期のある塗りは1周期の移動平均（字の内側で正規化）の最小と5%点の比を返す。戻り値 (画素ごとの最小, 周期平均の最小, 周期平均の5%点)。
+    周期の無い塗り（階調・二色）の後ろ2つは None。
+    地は比が下がる側へずらす（暗い地 +10・白地 −10）。数字は材料で、止める門ではない"""
+    a_sil = np.asarray(sil, dtype=np.float64) / 255.0
+    inside = a_sil > 0.95
+    if not inside.any():
+        return None, None, None
+    a = np.asarray(sprite.getchannel("A"), dtype=np.float64) / 255.0
+    rgb = np.asarray(sprite.convert("RGB"), dtype=np.float64)
+    wbg = np.array([min(max(c + worst_shift, 0), 255) for c in bg_rgb], dtype=np.float64)
+    bg0 = np.array(bg_rgb, dtype=np.float64)
+
+    def worst(alpha_map):
+        comp = rgb * alpha_map[..., None] + bg0 * (1 - alpha_map[..., None])     # 合成は本来の地の上、比べる地は比が下がる側へずらした地
+        # 画素ごとに輝度を出す
+        def lin(v):
+            v = v / 255.0
+            return np.where(v <= 0.03928, v / 12.92, ((v + 0.055) / 1.055) ** 2.4)
+        L = 0.2126 * lin(comp[..., 0]) + 0.7152 * lin(comp[..., 1]) + 0.0722 * lin(comp[..., 2])
+        lw_ = kinetic_layout._lum(tuple(wbg))
+        hi, lo = np.maximum(L, lw_), np.minimum(L, lw_)
+        return (hi + 0.05) / (lo + 0.05)
+
+    r_px = worst(a)[inside]
+    px_min = float(r_px.min())
+    p5 = avg_min = None
+    if period > 1:
+        num_ = _box_mean(a * inside, period)
+        den = _box_mean(inside.astype(np.float64), period)
+        avg = np.where(den > 1e-6, num_ / np.maximum(den, 1e-6), 1.0)
+        r_avg = worst(avg)[inside]
+        p5 = float(np.percentile(r_avg, 5))
+        avg_min = float(r_avg.min())
+    return px_min, avg_min, p5
+
+
+# ---------------------------------------------------------------------------
+# 行への掛かり方（どの字に掛かるか・字の外へ出る量）
+
+def scope_on(d, at, flat, ch, key_flats):
+    """意匠 d が字（行の中の 0 始まりの位置 flat）に掛かるか。at＝行で書いた位置（1始まり・"key"・None）"""
+    sc = d["scope"]
+    if sc == "line":
+        return True
+    if sc == "head":
+        return flat == 0
+    if sc == "key":
+        return flat in key_flats
+    if sc == "at":
+        return (flat in key_flats) if at == "key" else (at is not None and flat == int(at) - 1)
+    import kinetic_fx
+    return kinetic_fx._is_kanji(ch) if sc == "kanji" else not kinetic_fx._is_kanji(ch)
+
+
+def warp_gsize(base, k):
+    """warp で変わる字の大きさ（整数 px）。幅の見積もり（kinetic._Cut._fit_look_rows）と字を組む所の両方がこの1つを呼ぶ"""
+    return max(int(round(base * k)), 1)
+
+
+def extent(treats, size):
+    """行の字の大きさ size のとき、加工が字の枠の外へ出す量 (左, 上, 右, 下)（px）。edge は画像に足す量、shadow・mark・warp は字の外に描く量。
+    行の幅・高さの見積もりに足す（幅は左右の大きいほうを両側に）。何も掛けない行は (0, 0, 0, 0)"""
+    out = [0.0, 0.0, 0.0, 0.0]
+    for r in treats:
+        d, p = r["d"], r["principle"]
+        if p == "edge":
+            e = float(edge_pad(d, size))
+            v = (e, e, e, e)
+        elif p == "shadow":
+            v = shadow_extent(d, size)
+        elif p == "mark":
+            v = mark_extent(d, size)
+        elif p == "warp":
+            v = warp_extent(d, size)
+        else:
+            v = (0.0, 0.0, 0.0, 0.0)
+        out = [max(a, b) for a, b in zip(out, v)]
+    return tuple(out)

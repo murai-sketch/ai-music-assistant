@@ -1,0 +1,12 @@
+{
+ "principle": "warp",
+ "name": "emphasis",
+ "label": "漢字を大きく",
+ "note": "漢字を大きく、仮名を小さく（既存の emphasis を畳んだもの。仮名の倍率 0.66）",
+ "scope": "line",
+ "white_ok": true,
+ "cost": "sprite",
+ "vertical": "none",
+ "per": "kana",
+ "size_k": 0.66
+}

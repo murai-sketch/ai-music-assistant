@@ -1,0 +1,15 @@
+{
+ "principle": "warp",
+ "name": "cut_shift",
+ "label": "断ち切り",
+ "note": "字を水平に割り、上下を逆へずらす（割れ目は透けて地が見える）",
+ "scope": "line",
+ "white_ok": true,
+ "cost": "sprite",
+ "vertical": "none",
+ "per": "all",
+ "at": 0.52,
+ "dx": "size*0.14",
+ "gap": 5,
+ "judge": "字の形が割れる（読めるかは比では決まらない）。割れ目 5px・ずれ 0.14 字"
+}

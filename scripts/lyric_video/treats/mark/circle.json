@@ -1,0 +1,16 @@
+{
+ "principle": "mark",
+ "name": "circle",
+ "label": "丸囲み",
+ "note": "1字を丸で囲む",
+ "scope": "at",
+ "white_ok": true,
+ "cost": "draw",
+ "vertical": "none",
+ "tool": "enclose",
+ "shape": "ellipse",
+ "px": "size*0.045",
+ "pad": "size*0.12",
+ "color": "text",
+ "over_text": "report"
+}

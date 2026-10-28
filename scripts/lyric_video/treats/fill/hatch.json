@@ -1,0 +1,15 @@
+{
+ "principle": "fill",
+ "name": "hatch",
+ "label": "斜線",
+ "note": "字の面を交差する斜線に置き換える",
+ "scope": "line",
+ "white_ok": true,
+ "min_stroke_px": 12,
+ "cost": "sprite",
+ "vertical": "same",
+ "judge": "画素ごとの最小比は 4.5:1 に届かない（周期の平均の5%点では足りる）",
+ "mode": "hatch",
+ "pitch": 14,
+ "duty": 0.58
+}

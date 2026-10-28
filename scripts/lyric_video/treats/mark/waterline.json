@@ -1,0 +1,32 @@
+{
+ "principle": "mark",
+ "name": "waterline",
+ "label": "水位",
+ "note": "行の下半分だけ濃さを替える（水に浸かったように）",
+ "scope": "line",
+ "white_ok": true,
+ "cost": "draw",
+ "vertical": "none",
+ "tool": "band",
+ "top": 0.6,
+ "bottom": 1.1,
+ "alpha": 0.75,
+ "under": false,
+ "color": {
+  "mix": [
+   "bg",
+   "text",
+   0.39
+  ]
+ },
+ "color_light": {
+  "mix": [
+   "bg",
+   "text",
+   0.49
+  ]
+ },
+ "line_px": "size*0.03",
+ "over_text": "by_design",
+ "judge": "帯が字の下半分に重なる（読み字に被らない規則に触れる）。帯の色が marker と同じ制約"
+}

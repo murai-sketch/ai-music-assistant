@@ -1,0 +1,13 @@
+{
+ "principle": "fill",
+ "name": "grad_v",
+ "label": "縦の階調",
+ "note": "上から下へ濃さが変わる（上が hi・下が lo）",
+ "scope": "line",
+ "white_ok": true,
+ "cost": "sprite",
+ "vertical": "same",
+ "mode": "grad_v",
+ "lo": 0.65,
+ "hi": 1.0
+}

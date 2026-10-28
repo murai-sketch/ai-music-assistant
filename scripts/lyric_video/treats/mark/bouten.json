@@ -1,0 +1,18 @@
+{
+ "principle": "mark",
+ "name": "bouten",
+ "label": "傍点",
+ "note": "点灯した字の上に点が灯り、行末まで残る（既存の傍点＝bouten の別名。karaoke の行だけ）",
+ "scope": "line",
+ "white_ok": true,
+ "cost": "draw",
+ "vertical": "none",
+ "tool": "glyph_mark",
+ "shape": "dot",
+ "r": "size*0.075",
+ "dy": "-size*0.66",
+ "color": "text",
+ "on": "all",
+ "karaoke_only": true,
+ "over_text": "by_design"
+}

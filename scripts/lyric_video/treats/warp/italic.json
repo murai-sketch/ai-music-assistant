@@ -1,0 +1,12 @@
+{
+ "principle": "warp",
+ "name": "italic",
+ "label": "斜体",
+ "note": "斜体（右へせん断）。負の shear は右へ傾く",
+ "scope": "line",
+ "white_ok": true,
+ "cost": "sprite",
+ "vertical": "none",
+ "per": "all",
+ "shear": -0.21
+}

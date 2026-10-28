@@ -1,0 +1,25 @@
+{
+ "principle": "mark",
+ "name": "rules_tb",
+ "label": "天地の罫",
+ "note": "天地だけに罫（版面の天地。左右は開く）",
+ "scope": "line",
+ "white_ok": true,
+ "cost": "draw",
+ "vertical": "none",
+ "tool": "rule",
+ "sides": [
+  "top",
+  "bottom"
+ ],
+ "px": "size*0.038",
+ "pad": [
+  0,
+  26,
+  0,
+  28
+ ],
+ "len": "full",
+ "color": "text",
+ "over_text": "never"
+}

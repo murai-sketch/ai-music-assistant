@@ -1,0 +1,22 @@
+{
+ "principle": "fill",
+ "name": "split",
+ "label": "上下二色",
+ "note": "上下で二色に分ける",
+ "scope": "line",
+ "white_ok": true,
+ "cost": "sprite",
+ "vertical": "same",
+ "mode": "split",
+ "split_at": 0.52,
+ "colors": [
+  "text",
+  {
+   "mix": [
+    "bg",
+    "text",
+    0.7
+   ]
+  }
+ ]
+}

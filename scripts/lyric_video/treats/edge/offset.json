@@ -1,0 +1,25 @@
+{
+ "principle": "edge",
+ "name": "offset",
+ "label": "ずらした縁",
+ "note": "縁だけを右下へずらして置く（版ズレに似て、色を使わない）",
+ "scope": "line",
+ "white_ok": true,
+ "cost": "sprite",
+ "vertical": "same",
+ "lines": [
+  {
+   "px": "size*0.045",
+   "color": {
+    "mix": [
+     "bg",
+     "text",
+     0.5
+    ]
+   },
+   "dx": 10,
+   "dy": 10
+  }
+ ],
+ "core": null
+}

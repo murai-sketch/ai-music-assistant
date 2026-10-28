@@ -1,0 +1,19 @@
+{
+ "principle": "mark",
+ "name": "underline",
+ "label": "下線",
+ "note": "字の下に線",
+ "scope": "line",
+ "white_ok": true,
+ "cost": "draw",
+ "vertical": "none",
+ "tool": "rule",
+ "sides": [
+  "bottom"
+ ],
+ "px": "size*0.06",
+ "pad": 18,
+ "len": "row",
+ "color": "text",
+ "over_text": "never"
+}

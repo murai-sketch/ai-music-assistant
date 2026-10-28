@@ -1,0 +1,24 @@
+{
+ "principle": "shadow",
+ "name": "soft",
+ "label": "柔らかい影",
+ "note": "1段・ぼかす（字が紙から浮く）",
+ "scope": "line",
+ "white_ok": true,
+ "cost": "draw",
+ "vertical": "same",
+ "mode": "blur",
+ "steps": 1,
+ "dx": 0,
+ "dy": 1,
+ "step_px": 14,
+ "blur": 9,
+ "color": {
+  "mix": [
+   "bg",
+   "text",
+   0.42
+  ]
+ },
+ "alpha": 0.8
+}

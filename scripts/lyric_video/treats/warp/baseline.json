@@ -1,0 +1,12 @@
+{
+ "principle": "warp",
+ "name": "baseline",
+ "label": "段違い",
+ "note": "1字おきに上下へずれる",
+ "scope": "line",
+ "white_ok": true,
+ "cost": "draw",
+ "vertical": "none",
+ "per": "alt",
+ "dy": "size*0.14"
+}

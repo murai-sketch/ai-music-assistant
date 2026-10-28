@@ -1,0 +1,20 @@
+{
+ "principle": "mark",
+ "name": "strike",
+ "label": "取り消し線",
+ "note": "字に重なる取り消し線",
+ "scope": "line",
+ "white_ok": true,
+ "cost": "draw",
+ "vertical": "none",
+ "tool": "rule",
+ "sides": [
+  "mid"
+ ],
+ "px": "size*0.055",
+ "at": 0.55,
+ "len": "row",
+ "color": "text",
+ "over_text": "by_design",
+ "judge": "字に重なる（読み字に被らない規則に触れる）。線が字の高さの 55% の位置を横切る。太さ size*0.055"
+}

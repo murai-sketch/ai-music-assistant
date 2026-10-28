@@ -1,0 +1,14 @@
+{
+ "principle": "fill",
+ "name": "dots",
+ "label": "網点",
+ "note": "字の面を網点の並びに置き換える（既存の ink: dots の別名）",
+ "scope": "line",
+ "white_ok": true,
+ "min_stroke_px": 12,
+ "cost": "sprite",
+ "vertical": "same",
+ "judge": "画素ごとの最小比は 4.5:1 に届かない（周期の平均の5%点では足りる）",
+ "mode": "dots",
+ "pitch": 4
+}

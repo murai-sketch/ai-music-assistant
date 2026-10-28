@@ -1,0 +1,13 @@
+{
+ "principle": "warp",
+ "name": "drop_cap",
+ "label": "頭字強調",
+ "note": "行頭の1字だけ大きく",
+ "scope": "head",
+ "white_ok": true,
+ "cost": "sprite",
+ "vertical": "none",
+ "per": "head",
+ "size_k": 1.7,
+ "dy": "size*0.5"
+}

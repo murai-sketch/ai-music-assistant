@@ -1,0 +1,19 @@
+{
+ "principle": "edge",
+ "name": "hollow",
+ "label": "袋文字",
+ "note": "面を地の色に抜き、縁だけで読ませる",
+ "scope": "line",
+ "white_ok": true,
+ "min_stroke_px": 12,
+ "cost": "sprite",
+ "vertical": "same",
+ "judge": "字の面が地の色（面の比は 1.00）。読みは縁だけが担う。面が地の色の字を読める字と見なすかは比では決まらない",
+ "lines": [
+  {
+   "px": "size*0.07",
+   "color": "text"
+  }
+ ],
+ "core": "bg"
+}

@@ -1,0 +1,18 @@
+{
+ "principle": "mark",
+ "name": "reverse",
+ "label": "反転の帯",
+ "note": "字の後ろにベタ帯を敷き、字を地の色に反転する",
+ "scope": "line",
+ "white_ok": true,
+ "cost": "draw",
+ "vertical": "none",
+ "tool": "band",
+ "top": -0.06,
+ "bottom": 1.14,
+ "pad": 18,
+ "under": true,
+ "color": "text",
+ "invert_text": true,
+ "over_text": "by_design"
+}

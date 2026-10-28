@@ -1,0 +1,24 @@
+{
+ "principle": "mark",
+ "name": "index_num",
+ "label": "字番号",
+ "note": "字の横に小さな番号",
+ "scope": "line",
+ "white_ok": true,
+ "cost": "draw",
+ "vertical": "none",
+ "tool": "glyph_mark",
+ "shape": "num",
+ "size_k": 0.22,
+ "dy": "-size*0.70",
+ "color": {
+  "mix": [
+   "bg",
+   "text",
+   0.6
+  ]
+ },
+ "on": "all",
+ "over_text": "report",
+ "judge": "歌詞以外の字を画面に足す（比ではなく演出の判断）"
+}

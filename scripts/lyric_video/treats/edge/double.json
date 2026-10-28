@@ -1,0 +1,21 @@
+{
+ "principle": "edge",
+ "name": "double",
+ "label": "二重の縁",
+ "note": "外は文字色、内は地の色。細い書体を太く見せずに輪郭を立てる",
+ "scope": "line",
+ "white_ok": true,
+ "cost": "sprite",
+ "vertical": "same",
+ "lines": [
+  {
+   "px": "size*0.07",
+   "color": "text"
+  },
+  {
+   "px": "size*0.035",
+   "color": "bg"
+  }
+ ],
+ "core": null
+}

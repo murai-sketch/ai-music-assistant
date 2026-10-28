@@ -1,0 +1,25 @@
+{
+ "principle": "shadow",
+ "name": "long",
+ "label": "長い影",
+ "note": "右下へ6段（既存の long_shadow を畳んだもの。既存は texture の経路のまま、色は従来の差し色の暗い版）",
+ "scope": "line",
+ "white_ok": true,
+ "cost": "draw",
+ "vertical": "same",
+ "mode": "stack",
+ "steps": 6,
+ "dx": 1,
+ "dy": 1,
+ "step_px": "size*0.045",
+ "step_min": 4,
+ "blur": 0,
+ "color": {
+  "mix": [
+   "bg",
+   "text",
+   0.42
+  ]
+ },
+ "alpha": 0.9
+}

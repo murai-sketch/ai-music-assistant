@@ -1,0 +1,17 @@
+{
+ "principle": "edge",
+ "name": "single",
+ "label": "1本の縁",
+ "note": "1本・単色・ずらし無し（既存の _look_stroke の差し色の縁・太らせを畳んだもの。色を text にすると太るだけに見える）",
+ "scope": "line",
+ "white_ok": true,
+ "cost": "sprite",
+ "vertical": "same",
+ "lines": [
+  {
+   "px": "size*0.05",
+   "color": "text"
+  }
+ ],
+ "core": null
+}

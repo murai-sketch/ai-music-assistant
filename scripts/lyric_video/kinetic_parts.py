@@ -14,6 +14,8 @@ direction の名前の検査（入り・構図・保持・退場・装飾・行�
   ＋ under 文字の下敷き / wipe 背景の色面の切り替え方（背景専用。trans とは別）
   ＋ item 行の仕掛け / page 送りの仕掛け / layer 曲全体の層（direction でだけ名指しする、名前を持つ仕掛け）
   ＋ design 構図の意匠（layouts/<原理>/<意匠>.json。名前は「原理/意匠」。構図の原理は layout 群、意匠はこの群。意匠は JSON を足すだけで増える）
+  ＋ treat_design 字の加工の意匠（treats/<原理>/<意匠>.json。原理は edge・shadow・fill・mark・warp。名前は「原理/意匠」。direction の行の項目 treat で名指しする。
+    既存の treat 群（プランの texture・emphasis など。自動の割り当てが置く）には触れない）
 
 各部品の項目：
   tags       向く気分。自動の割り当てを登録表に切り替えるとき enabled_techniques の条件から写す。今は空（推測で埋めない）
@@ -53,15 +55,24 @@ import sys
 from pathlib import Path
 
 GROUPS = ("layout", "enter", "hold", "exit", "decor", "treat", "bg", "cam", "fx", "trans", "points",
-          "under", "wipe", "item", "page", "layer", "design")
+          "under", "wipe", "item", "page", "layer", "design", "treat_design")
 # 構図の原理（kinetic_layout.PRINCIPLES と同じ。点検が見る）。意匠の置き場は layouts/<原理>/<意匠>.json
 PRINCIPLES = ("plate", "cell", "zone", "big_char", "strew", "path", "page")
 LAYOUT_DIR = Path(__file__).resolve().parent / "layouts"
+# 字の加工の原理（kinetic_treat.PRINCIPLES と同じ。点検が見る）。意匠の置き場は treats/<原理>/<意匠>.json
+TREAT_PRINCIPLES = ("edge", "shadow", "fill", "mark", "warp")
+TREAT_DIR = Path(__file__).resolve().parent / "treats"
 
 
 def design_names(principle):
     """原理ごとの意匠の名前（ファイル名の順。ファイルを開かない）"""
     d = LAYOUT_DIR / principle
+    return tuple(sorted(p.stem for p in d.glob("*.json"))) if d.is_dir() else ()
+
+
+def treat_design_names(principle):
+    """字の加工の原理ごとの意匠の名前（ファイル名の順。ファイルを開かない）"""
+    d = TREAT_DIR / principle
     return tuple(sorted(p.stem for p in d.glob("*.json"))) if d.is_dir() else ()
 STATUSES = ("候補", "採用", "見送り")
 
@@ -200,6 +211,9 @@ PARTS = {
     },
     # 構図の意匠（layouts/<原理>/<意匠>.json）。名前は「原理/意匠」。JSON を足すと増える（下で一覧を作る）。direction では行の項目 <原理>: <意匠> で名指しする
     "design": {f"{pr}/{dn}": _p(note="意匠の JSON（layouts/）") for pr in PRINCIPLES for dn in design_names(pr)},
+    # 字の加工の意匠（treats/<原理>/<意匠>.json）。名前は「原理/意匠」。JSON を足すと増える。direction では行の項目 treat: ["原理/意匠", …] で名指しする（1カット2つまで）。
+    # 既存の部品を畳んだ6つ：edge/single（_look_stroke）・shadow/long（texture: long_shadow）・fill/kasure と fill/dots（ink）・mark/bouten（bouten）・warp/emphasis（emphasis）
+    "treat_design": {f"{pr}/{dn}": _p(note="意匠の JSON（treats/）") for pr in TREAT_PRINCIPLES for dn in treat_design_names(pr)},
     # 行の仕掛け：direction の行の項目で名指しする、名前を持つ仕掛け（look.LINE_ITEM_KEYS の名前はここから引く）。値の指定は表に入れない
     "item": {
         "reveal": _p(note="入りの切り抜き。字の枠の下端から持ち上がる／上端から下りる"),
@@ -418,6 +432,8 @@ def collect_used(cuts, items=None, interludes=(), points=(), *, has_direction=Fa
             add("exit", base, t_exit, nm("exit"), by_default=(ex == "fade"))
         add("decor", c.get("decor"), t, nm("decor"))
         add("treat", c.get("texture"), t, False)
+        for ent_ in c.get("treat") or ():
+            add("treat_design", ent_["name"], t, nm("treat"))
         if c.get("emphasis"):
             add("treat", "emphasis", t, False)
         if c.get("koma"):
@@ -584,6 +600,16 @@ def verify():
     for pr in PRINCIPLES:
         if pr not in look.LINE_ITEM_KEYS:
             bad.append(f"direction の行の項目 {pr}（意匠名）が look.LINE_ITEM_KEYS にありません")
+    import kinetic_treat
+
+    same("字の加工の原理（kinetic_parts.TREAT_PRINCIPLES ＝ kinetic_treat.PRINCIPLES）", TREAT_PRINCIPLES, kinetic_treat.PRINCIPLES)
+    for pr in TREAT_PRINCIPLES:
+        same(f"treat_design（{pr}：表 ＝ treats/{pr}/ のファイル ＝ kinetic_treat の一覧）", [n.split("/", 1)[1] for n in names("treat_design") if n.startswith(pr + "/")],
+             kinetic_treat.design_names(pr))
+    bad.extend(kinetic_treat.catalog_problems())
+    if "treat" not in look.LINE_ITEM_KEYS:
+        bad.append("direction の行の項目 treat が look.LINE_ITEM_KEYS にありません")
+    same("treat_design（全部の名前 ＝ kinetic_treat.all_names）", names("treat_design"), kinetic_treat.all_names())
     same("hold（kinetic.HOLD_MOTIONS ＋ heartbeat ＋ carry）", names("hold"), tuple(kinetic.HOLD_MOTIONS) + ("heartbeat", kinetic.CARRY))
     for n in names("decor"):
         if not hasattr(kinetic_fx.Decor, "_" + n):

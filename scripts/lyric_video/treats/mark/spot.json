@@ -1,0 +1,17 @@
+{
+ "principle": "mark",
+ "name": "spot",
+ "label": "塗りの丸",
+ "note": "1字の後ろに塗りの丸、その字を地の色に",
+ "scope": "at",
+ "white_ok": true,
+ "cost": "draw",
+ "vertical": "none",
+ "tool": "glyph_mark",
+ "shape": "disc",
+ "r": "size*0.62",
+ "color": "text",
+ "on": "at",
+ "invert": true,
+ "over_text": "by_design"
+}

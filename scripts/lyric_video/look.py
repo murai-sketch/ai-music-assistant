@@ -33,7 +33,7 @@ look.py
     "voices": {"<声>": {"tail": 0.3}},   # 任意。テーマの voices を上書き
     "lines": {"1": {...}, "5-8": {...}}  # 行番号（1始まり）または範囲。同じ行に複数当たれば後勝ち
   }
-  行の項目: voice / tail（秒）/ end（絶対時刻で固定）/ exit（swap・fade・fade:<秒>・fall 等）/ entrance / layout（center・left・right・vertical・diagonal・arc、または構図の原理 plate・cell・zone・big_char・strew・path・page。原理を書いた行は同じ名前の項目に意匠名：{"layout": "plate", "plate": "tanzaku"}。意匠は layouts/<原理>/<意匠>.json）/ hold / decor /
+  行の項目: voice / tail（秒）/ end（絶対時刻で固定）/ exit（swap・fade・fade:<秒>・fall 等）/ entrance / layout（center・left・right・vertical・diagonal・arc、または構図の原理 plate・cell・zone・big_char・strew・path・page。原理を書いた行は同じ名前の項目に意匠名：{"layout": "plate", "plate": "tanzaku"}。意匠は layouts/<原理>/<意匠>.json）/ treat（字の加工。名前「原理/意匠」の配列で最大2つ：edge 縁・shadow 影・fill 面の塗り・mark 線と面・warp 字ごとの変形。字を指す意匠だけ {"name": "mark/circle", "at": 3}（1始まり。"key" は鍵の字）。意匠は treats/<原理>/<意匠>.json。テーマ付きの曲だけ）/ hold / decor /
             role（書体の役）/ palette（配色の名前）/ accent（none・key_word・fill・outline・glow・rows）/ accent_rows（rows のとき差し色にする段）/ row_roles（縦組みの行だけ。段ごとの書体の役）/ row_lengths（横組みの行だけ。段の字数＝全角スペースを除いた字数。全角スペースは段の中なら 0.5字の空き・切れ目なら無し。半角スペースなど・欧文の行には書けない）/ clear_cap（読み字の周りの点の被覆の上限 0.05〜0.25。既定 0.25）/ align_to_prev（true だけ。この行の先頭字の中心 x を前の行の先頭字の x にそろえる。両方が横組み・1段・center・傾いていない・同じ大きさのときだけ。そろうのは静止位置だけ：入りの動き・slam の寄りの瞬間・前の行が動く場合は対象外）/ max_px / tracking（役の値の行ごとの上書き）
   key_word: {"from_line": N, "rule": "first_bracket"}   N 行目の最初の「」の中の語を実行時に取り出す（歌詞は書かない）
   bg_transitions: [{"from": 配色, "to": 配色, "start"|"after_line", "seconds"|"until_line"}]   背景色を時間で線形に補間する
@@ -278,7 +278,7 @@ LINE_ITEM_KEYS = {"voice", "tail", "end", "exit", "entrance", "layout", "hold", 
                   "role", "palette", "accent", "max_px", "tracking",
                   "impact", "land", "karaoke_land", "counter", "solo", "break_after", "min_px", "max_col_chars", "ink", "text_y",
                   "carry", "accent_rows", "row_roles", "row_lengths", "clear_cap", "karaoke_cap", "hidden", "bouten", "karaoke_at",
-                  "col_lengths", "hold_amp", "hold_hz", "trans", "trans_sec", "trans_seed"} | set(_parts.names("item")) | set(_parts.PRINCIPLES)   # 構図の原理の意匠名（<原理>: <意匠>。layout: <原理> の行だけ）／trans・trans_sec・trans_seed：その行の頭の境目に掛ける場面のつなぎの名前（登録表の trans 群）と長さ（秒。省略可）と、向き・本数などの引き直し（整数。省略は 0）／soak：歌っている行の染み込み／hold_amp・hold_hz：hold: breathe の振幅と周期。col_lengths：縦組みの列の字数を直接指定（単一の句が12字を超える行は、組み立て前の段が自動の折りで決まるため break_after では指定できない）
+                  "col_lengths", "hold_amp", "hold_hz", "trans", "trans_sec", "trans_seed", "treat"} | set(_parts.names("item")) | set(_parts.PRINCIPLES)   # 構図の原理の意匠名（<原理>: <意匠>。layout: <原理> の行だけ）／treat：字の加工の意匠の名前の配列（原理/意匠。1カット2つまで。kinetic_treat）／trans・trans_sec・trans_seed：その行の頭の境目に掛ける場面のつなぎの名前（登録表の trans 群）と長さ（秒。省略可）と、向き・本数などの引き直し（整数。省略は 0）／soak：歌っている行の染み込み／hold_amp・hold_hz：hold: breathe の振幅と周期。col_lengths：縦組みの列の字数を直接指定（単一の句が12字を超える行は、組み立て前の段が自動の折りで決まるため break_after では指定できない）
 ACCENT_MODES = ("none", "key_word", "fill", "outline", "glow", "rows")   # rows：accent_rows の段だけ差し色（T35 L1）
 ITEM_ALIASES = {"tail_sec": "tail"}
 VOICE_ITEM_KEYS = {"role", "tail", "palette"}
@@ -410,6 +410,10 @@ def _normalize_item(item, allowed, where):
                 raise LookError(f'direction: {where} の row_roles は {{"<段番号>": "<役>"}} の形で書いてください')
         if name == "counter":
             _check_counter_item(v, where)
+        if name == "treat":
+            import kinetic_treat   # 遅延 import（PIL・numpy を使う）
+
+            v = kinetic_treat.normalize_entries(v, where)
         if name == "accent" and v not in ACCENT_MODES:
             raise LookError(f"direction: {where} の accent '{v}' は {', '.join(ACCENT_MODES)} のどれかで書いてください")
         out[name] = v
@@ -896,6 +900,10 @@ def validate_direction(direction, n_lines, vdefaults, theme=None):
                 raise LookError(f"direction: 行{n} の {pr_}（意匠の名前）は layout: {pr_} の行だけに書けます（書いたのは layout: {lay_}）")
         if lay_ in _parts.PRINCIPLES:
             _check_layout_design(n, item, theme)
+        if item.get("treat") is not None:
+            import kinetic_treat   # 遅延 import（PIL・numpy を使う）
+
+            kinetic_treat.check_line(n, item, theme)
         if item.get("decor") is not None:
             import kinetic_parts   # 名前の表（登録表）。定数だけで kinetic_fx を読み込まない
 

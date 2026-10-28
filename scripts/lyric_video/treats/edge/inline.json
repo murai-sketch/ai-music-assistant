@@ -1,0 +1,20 @@
+{
+ "principle": "edge",
+ "name": "inline",
+ "label": "内側の線",
+ "note": "字の内側に地の色の細い線（面は残る）",
+ "scope": "line",
+ "white_ok": true,
+ "min_stroke_px": 14,
+ "cost": "sprite",
+ "vertical": "same",
+ "judge": "面の中に地の色の線が入る（線幅 20px の角ゴ W9 で、地の色の線 5px＝面の 25% が抜ける）",
+ "lines": [
+  {
+   "px": "size*0.025",
+   "color": "bg",
+   "inset": true
+  }
+ ],
+ "core": null
+}

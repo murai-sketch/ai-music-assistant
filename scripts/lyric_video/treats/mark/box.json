@@ -1,0 +1,27 @@
+{
+ "principle": "mark",
+ "name": "box",
+ "label": "箱組み",
+ "note": "行を四方の罫で囲む",
+ "scope": "line",
+ "white_ok": true,
+ "cost": "draw",
+ "vertical": "none",
+ "tool": "rule",
+ "sides": [
+  "top",
+  "bottom",
+  "left",
+  "right"
+ ],
+ "px": "size*0.04",
+ "pad": [
+  34,
+  22,
+  34,
+  26
+ ],
+ "len": "row",
+ "color": "text",
+ "over_text": "never"
+}
