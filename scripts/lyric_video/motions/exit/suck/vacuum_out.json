@@ -1,0 +1,16 @@
+{
+ "principle": "suck",
+ "name": "vacuum_out",
+ "label": "一点に吸われる",
+ "note": "行の端の先の一点へ、近い字から順に、進む向きに伸びながら吸われる。一点には差し色の点と輪が出る",
+ "phase": "exit",
+ "dur": {
+  "k": 0.4,
+  "min": 0.5,
+  "max": 1.0
+ },
+ "params": {
+  "mode": "vacuum",
+  "stretch": 1.8
+ }
+}

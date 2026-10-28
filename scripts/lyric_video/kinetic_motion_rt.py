@@ -228,6 +228,7 @@ class Runtime:
         color = ch = None
         outline = False
         cx = cy = None
+        pieces = None
         any_ = False
         for _ph, _nm, out in outs:
             g = out.g[gi] if gi < len(out.g) else None
@@ -237,6 +238,9 @@ class Runtime:
                 sx *= g.sx
                 sy *= g.sy
                 skew += g.skew
+                if g.pieces is not None:
+                    pieces = g.pieces
+                    any_ = True
                 if g.color is not None:
                     color = g.color
                 if g.ch is not None and ch is None:
@@ -251,7 +255,7 @@ class Runtime:
                 any_ = True
         if not any_:
             return None
-        return {"sx": sx, "sy": sy, "skew": skew, "color": color, "ch": ch, "outline": outline, "clipx": cx, "clipy": cy}
+        return {"sx": sx, "sy": sy, "skew": skew, "color": color, "ch": ch, "outline": outline, "clipx": cx, "clipy": cy, "pieces": pieces}
 
     def blank_ok(self, tl, dur):
         """時刻 tl で、文字が1つも描かれなくてよいか（意図した空白）。意匠の blank：any＝その群のあいだ、tail＝退場の進み p が 0.7 以上の間。
@@ -273,7 +277,7 @@ class Runtime:
             g = out.g[gi] if gi < len(out.g) else None
             if g is not None and (g.hide or not g.identity()):
                 return False
-            if out.window is not None or out.mask is not None or out.echo is not None or out.post or out.cursor is not None:
+            if out.window is not None or out.mask is not None or out.slices is not None or out.echo is not None or out.post or out.cursor is not None:
                 return False
             it = out.item
             if it.dx or it.dy or it.a != 1.0 or it.s != 1.0 or it.rot or it.color is not None:
@@ -422,8 +426,8 @@ def _draw_overlay(frame, o, outs, tl):
             pts_all += [S(x, y) for x, y in pr[1]]
         elif k == "rect":
             pts_all += [S(pr[1], pr[2]), S(pr[1] + pr[3], pr[2] + pr[4])]
-        elif k == "circle":
-            pts_all += [S(pr[1] - pr[3], pr[2] - pr[3]), S(pr[1] + pr[3], pr[2] + pr[3])]
+        elif k in ("circle", "ring"):
+            pts_all += [S(pr[1] - pr[3] - 6, pr[2] - pr[3] - 6), S(pr[1] + pr[3] + 6, pr[2] + pr[3] + 6)]
     if not pts_all:
         return
     pad = 12
@@ -463,6 +467,13 @@ def _draw_overlay(frame, o, outs, tl):
             c = P(x, y)
             rr_ = r * SS
             d.ellipse([c[0] - rr_, c[1] - rr_, c[0] + rr_, c[1] + rr_], fill=tuple(col) + (int(255 * min(a, 1.0)),))
+        elif k == "ring":
+            _, x, y, r, col, wpx, a = pr
+            if a <= 0.01:
+                continue
+            c = P(x, y)
+            rr_ = r * SS
+            d.ellipse([c[0] - rr_, c[1] - rr_, c[0] + rr_, c[1] + rr_], outline=tuple(col) + (int(255 * min(a, 1.0)),), width=max(int(round(wpx * SS)), 1))
         elif k == "poly":
             _, pts, col, a = pr
             if a <= 0.01:
@@ -522,6 +533,11 @@ def draw_motion(o, frame, tl, dur, sprites, dim, alpha_step):
                     if sub is not None:
                         key, img = sub
                         tint = None if ex["color"] is not None else tint
+            if ex is not None and ex["pieces"] is not None:
+                got = _piece_items(o, sprites, g, ex, gcx, gcy, scale, total, alpha, sx, sy, tint, ct, cr, ca, sa)
+                if got is not None:
+                    items.extend(got)
+                    continue
             out_rgb = tint if tint is not None else pal["text"]
             im = motion_image(sprites, key, img, sx * scale, sy * scale, skew, total, alpha, clipx, clipy, ct, cr, tuple(tint) if tint is not None else None,
                               outline, tuple(out_rgb))
@@ -553,6 +569,12 @@ def draw_motion(o, frame, tl, dur, sprites, dim, alpha_step):
     if echo is not None:
         layers.append(render(echo))
     allitems = [it for ly in layers for it in ly]
+    slices = [sl for _ph, _nm, out in outs if out.slices for sl in out.slices]
+    if slices:
+        if allitems:
+            _draw_slices(frame, o, allitems, slices, ax, ay)
+        _draw_overlay(frame, o, outs, tl)
+        return
     if not allitems:
         _draw_overlay(frame, o, outs, tl)
         return
@@ -581,3 +603,116 @@ def _crop_keep(im, box):
     out = Image.new("RGBA", im.size, (0, 0, 0, 0))
     out.paste(im.crop(box), (box[0], box[1]))
     return out
+
+
+def _piece_items(o, sprites, g, ex, gcx, gcy, scale, total, alpha, sx, sy, tint, ct, cr, ca, sa):
+    """字を格子の小片に割って、小片ごとに動かす。[(画像, x, y)]。全部の小片が「そのまま」なら None（字を丸ごと描く＝継ぎ目を出さない）"""
+    nx, ny, fn = ex["pieces"]
+    img, key = g["img"], g["key"]
+    w, h = img.size
+    res = []
+    all_id = True
+    for pj in range(ny):
+        for pi in range(nx):
+            cx, cy = (pi + 0.5) / nx - 0.5, (pj + 0.5) / ny - 0.5
+            r = fn(cx, cy, pi, pj)
+            if r is None:
+                all_id = False
+                continue
+            if r == "id":
+                dx = dy = rot = 0.0
+                psx = psy = pa = 1.0
+            else:
+                all_id = False
+                dx, dy, rot, psx, psy, pa = r
+            x0, x1 = int(round(pi * w / nx)), int(round((pi + 1) * w / nx))
+            y0, y1 = int(round(pj * h / ny)), int(round((pj + 1) * h / ny))
+            if x1 <= x0 or y1 <= y0:
+                continue
+            pk = ("pc", key, nx, ny, pi, pj)
+            pim = sprites.xform.get(pk)
+            if pim is None:
+                pim = img.crop((x0, y0, x1, y1))
+                sprites.xform[pk] = pim
+            lx = (x0 + x1) / 2 - w / 2          # 小片の中心の、字の画像の中心からのずれ（画像の px）
+            ly = (y0 + y1) / 2 - h / 2
+            px_ = gcx + (lx * scale * sx) * ca - (ly * scale * sy) * sa + dx * ca - dy * sa
+            py_ = gcy + (lx * scale * sx) * sa + (ly * scale * sy) * ca + dx * sa + dy * ca
+            im = motion_image(sprites, pk, pim, sx * scale * psx, sy * scale * psy, 0.0, total - rot, alpha * pa, None, None, ct, cr,
+                              tuple(tint) if tint is not None else None, False, tuple(tint) if tint is not None else (255, 255, 255))
+            if im is None:
+                continue
+            res.append((im, int(px_ - im.size[0] / 2), int(py_ - im.size[1] / 2)))
+    if all_id:
+        return None
+    return res
+
+
+def _compose(layer, im, px, py):
+    """layer（RGBA）に im をアルファ合成する。範囲の外へはみ出す分は捨てる"""
+    W, H = layer.size
+    x0, y0 = max(px, 0), max(py, 0)
+    x1, y1 = min(px + im.size[0], W), min(py + im.size[1], H)
+    if x1 <= x0 or y1 <= y0:
+        return
+    crop = im.crop((x0 - px, y0 - py, x1 - px, y1 - py)) if (x0 != px or y0 != py or x1 != px + im.size[0] or y1 != py + im.size[1]) else im
+    layer.alpha_composite(crop, (x0, y0))
+
+
+def _draw_slices(frame, o, items, slices, ax, ay):
+    """描いた行（items）を切り口ごとの片（slices）に割って、片ごとに動かして frame に貼る。座標は行の座標＋アンカー（傾き base_angle は考えない＝傾きの無い行向け）。
+    片：kind が band（縦の帯。dy だけ動く）／poly（多角形の内側。pivot まわりに rot、dx・dy）／half（法線 n・位置 s の半平面の側。mirror があれば折り目で裏返す）"""
+    W, H = frame.size
+    layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    for im, px, py in items:
+        _compose(layer, im, px, py)
+    for sl in slices:
+        kind = sl["kind"]
+        a = sl.get("a", 1.0)
+        if a <= 0.01:
+            continue
+        if kind == "band":
+            x0, x1 = int(round(ax + sl["x0"])), int(round(ax + sl["x1"]))
+            x0, x1 = max(x0, 0), min(x1, W)
+            if x1 <= x0:
+                continue
+            strip = layer.crop((x0, 0, x1, H))
+            dy = int(round(sl["dy"]))
+            if a < 0.999:
+                strip = strip.copy()
+                strip.putalpha(strip.getchannel("A").point(lambda v: int(v * a)))
+            frame.paste(strip, (x0, dy), strip)
+            continue
+        base = layer
+        if sl.get("mirror") is not None:
+            nx, ny, s_ = sl["mirror"]
+            ss = s_ + nx * ax + ny * ay
+            data = (1 - 2 * nx * nx, -2 * nx * ny, 2 * ss * nx, -2 * nx * ny, 1 - 2 * ny * ny, 2 * ss * ny)
+            base = base.transform((W, H), Image.AFFINE, data, resample=Image.BILINEAR)
+        mask = None
+        if kind == "poly":
+            mask = Image.new("L", (W, H), 0)
+            ImageDraw.Draw(mask).polygon([(ax + x, ay + y) for x, y in sl["pts"]], fill=255)
+        elif kind == "half" and sl.get("keep_after", True):
+            nx, ny = sl["n"]
+            ss = sl["s"] + nx * ax + ny * ay
+            yy, xx = np.mgrid[0:H, 0:W]
+            mask = Image.fromarray(((xx * nx + yy * ny) >= ss).astype(np.uint8) * 255, "L")
+        if mask is not None:
+            base = base.copy()
+            base.putalpha(ImageChops.multiply(base.getchannel("A"), mask))
+        tint = sl.get("tint")
+        if tint is not None:
+            col, k = tint
+            arr = np.asarray(base).copy()
+            arr[..., :3] = (arr[..., :3] * (1 - k) + np.array(col, dtype=np.float32) * k).astype(np.uint8)
+            base = Image.fromarray(arr, "RGBA")
+        rot, dx, dy = sl.get("rot", 0.0), sl.get("dx", 0.0), sl.get("dy", 0.0)
+        if rot or dx or dy:
+            piv = sl.get("pivot")
+            center = (ax + piv[0], ay + piv[1]) if piv is not None else None
+            base = base.rotate(-rot, resample=Image.BILINEAR, center=center, translate=(dx, dy))
+        if a < 0.999:
+            base = base.copy()
+            base.putalpha(base.getchannel("A").point(lambda v: int(v * a)))
+        frame.paste(base, (0, 0), base)

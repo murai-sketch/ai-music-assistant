@@ -1,0 +1,19 @@
+{
+ "principle": "pieces",
+ "name": "assemble",
+ "label": "分解→集合",
+ "note": "字が格子の小片に割れ、散らばった所から小片ごとに集まって字になる",
+ "phase": "enter",
+ "dur": {
+  "k": 0.45,
+  "min": 0.22,
+  "max": 0.75
+ },
+ "params": {
+  "mode": "assemble",
+  "grid": 5,
+  "spread_em": 3.5,
+  "start_frac": 0.45,
+  "len_frac": 0.62
+ }
+}

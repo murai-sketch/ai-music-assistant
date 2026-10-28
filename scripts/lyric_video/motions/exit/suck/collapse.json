@@ -1,0 +1,18 @@
+{
+ "principle": "suck",
+ "name": "collapse",
+ "label": "吸い込み",
+ "note": "行全体が渦を巻きながら中心へ吸い込まれ、縮んで消える（中心に近い字ほど速く回る）",
+ "phase": "exit",
+ "dur": {
+  "k": 0.35,
+  "min": 0.4,
+  "max": 0.8
+ },
+ "params": {
+  "mode": "collapse",
+  "turn": 140,
+  "turn_in": 220,
+  "shrink": 0.94
+ }
+}

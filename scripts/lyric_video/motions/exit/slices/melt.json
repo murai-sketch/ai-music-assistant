@@ -1,0 +1,19 @@
+{
+ "principle": "slices",
+ "name": "melt",
+ "label": "溶ける",
+ "note": "行が上端を止めたまま下へ伸び、縦の帯ごとに違う量で垂れ落ちて、色を差し色へ寄せながら消える",
+ "phase": "exit",
+ "dur": {
+  "k": 0.4,
+  "min": 0.3,
+  "max": 0.8
+ },
+ "min_cut": 0.9,
+ "params": {
+  "mode": "melt",
+  "bands_per_em": 6.6,
+  "drip": 1.3,
+  "stretch": 0.8
+ }
+}

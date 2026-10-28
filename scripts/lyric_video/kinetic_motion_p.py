@@ -716,19 +716,18 @@ def retype(ctx, P):
         elif wrong and r == wi:
             ch0 = geo.u[i]
             out.g[i] = GS(ch="＊" if wch == ch0 else wch, color=ac)
-    if P["cursor"] and p < 1 and not geo.vert:
+    if P["cursor"] and p < 1:
         order = geo.order
-        if shown <= 0:
-            i0 = order[0]
-            x = geo.cx[i0] - geo.em[i0] / 2
-            y = geo.cy[i0]
-            em = geo.em[i0]
+        i0 = order[0] if shown <= 0 else order[min(shown, n) - 1]
+        em = geo.em[i0]
+        lw = max(2.0, em * 0.05)
+        if not geo.vert:
+            x = geo.cx[i0] - em / 2 if shown <= 0 else geo.cx[i0] + em / 2
+            out.cursor = (x, geo.cy[i0] - em * 0.5, geo.cy[i0] + em * 0.5, ac)
         else:
-            i0 = order[min(shown, n) - 1]
-            x = geo.cx[i0] + geo.em[i0] / 2
-            y = geo.cy[i0]
-            em = geo.em[i0]
-        out.cursor = (x, y - em * 0.5, y + em * 0.5, ac)
+            # 縦組み：カーソルは、いま打った字の下（まだ打っていないときは先頭の字の上）に引く横棒
+            y = geo.cy[i0] - em / 2 - lw if shown <= 0 else geo.cy[i0] + em / 2
+            out.post.append(("rect", geo.cx[i0] - em / 2, y, em, lw, ac, 1.0))
     return out
 
 
@@ -1453,4 +1452,205 @@ def glyph_pick(ctx, P):
         for i in range(n):
             v = b if geo.rank[i] == late else a
             _gs(out, i, dx=v[0], dy=v[1], rot=v[2])
+    return out
+
+
+# ===========================================================================
+# 計画の例として足したもの（入り 2・退場 5）：字を小片に割る入り、吸い込み、行を切り口ごとに割る退場
+
+# --- pieces：字を格子の小片に割る入り（分解→集合・一画ずつ） ----------------------------------------------
+
+_PIECES = {"mode": ("choice", ["assemble", "sweep"], "assemble"), "grid": ("num", 2.0, 10.0, 5.0), "spread_em": ("num", 0.5, 8.0, 3.5),
+           "start_frac": ("num", 0.0, 0.8, 0.45), "len_frac": ("num", 0.2, 1.0, 0.62), "stagger": ("num", 0.0, 0.8, 0.6),
+           "pop": ("num", 1.0, 2.0, 1.3), "w_diag": ("num", 0.0, 1.0, 0.38)}
+
+
+@register("enter", "pieces", _PIECES)
+def pieces_in(ctx, P):
+    geo, out, n = ctx.geo, ctx.new(), ctx.geo.n
+    p, size, seed = ctx.p, ctx.size, ctx.seed
+    g = int(P["grid"])
+    for i in range(n):
+        ci = geo.rank[i]
+        if P["mode"] == "assemble":
+            spread = size * P["spread_em"]
+            dur_s = ctx.dur
+
+            def fn(cx, cy, pi, pj, ci=ci, spread=spread):
+                d = rr(seed, ci, pj * g + pi, 1) * P["start_frac"]
+                x = (p - d) / P["len_frac"]
+                if x < 0:
+                    return None
+                e = out_expo(x)
+                k = 1 - e
+                if k <= 0.0005:
+                    return "id"
+                ang = rr(seed, ci, pj * g + pi, 2) * math.tau
+                dist = spread * (0.35 + 0.65 * rr(seed, ci, pj * g + pi, 3))
+                return (math.cos(ang) * dist * k, math.sin(ang) * dist * k, rs(seed, ci, pj * g + pi, 4) * 190 * k,
+                        1 + (lerp(0.4, 2.1, rr(seed, ci, pj * g + pi, 5)) - 1) * k, 1 + (lerp(0.4, 2.1, rr(seed, ci, pj * g + pi, 5)) - 1) * k, 1.0)
+        else:
+            gq = clamp((p - (ci / (n - 1) if n > 1 else 0.0) * (P["stagger"] if n > 1 else 0.0)) / (1 - (P["stagger"] if n > 1 else 0.0)))
+
+            def fn(cx, cy, pi, pj, gq=gq):
+                kp = clamp((cy + 0.5) * (1 - P["w_diag"]) + (cx + 0.5) * P["w_diag"])
+                u = clamp((gq - kp * 0.72) / 0.28)
+                if u <= 0:
+                    return None
+                if u >= 1:
+                    return "id"
+                s = lerp(P["pop"], 1, out_back(u, 1.8))
+                return (0.0, -(1 - out_cubic(u)) * size * 0.04, 0.0, s, s, clamp(u * 3))
+
+        gs = GS()
+        gs.pieces = (g, g, fn)
+        out.g[i] = gs
+    return out
+
+
+# --- suck：吸い込む（渦で中心へ／一点へ伸びながら） -------------------------------------------------------
+
+_SUCK = {"mode": ("choice", ["collapse", "vacuum"], "collapse"), "turn": ("num", 0.0, 720.0, 140.0), "turn_in": ("num", 0.0, 720.0, 220.0),
+         "shrink": ("num", 0.0, 1.0, 0.94), "stretch": ("num", 0.0, 3.0, 1.8)}
+
+
+@register("exit", "suck", _SUCK)
+def suck(ctx, P):
+    geo, out, n = ctx.geo, ctx.new(), ctx.geo.n
+    p, size, seed, V = ctx.p, ctx.size, ctx.seed, ctx.geo.vert
+    if P["mode"] == "collapse":
+        dirn = 1 if hh(seed, 2) & 1 else -1
+        r = 1 - in_quad(p)
+        t = in_quad(p)
+        sc = max(0.02, 1 - t * P["shrink"])
+        R = max(1.0, math.hypot(geo.x1 - geo.x0, geo.y1 - geo.y0) * 0.5)
+        for i in range(n):
+            px, py = geo.cx[i] - geo.bx, geo.cy[i] - geo.by
+            phi = dirn * t * (P["turn"] + P["turn_in"] * (1 - clamp(math.hypot(px, py) / R)))
+            rx, ry = rot_v(px, py, phi)
+            _gs(out, i, dx=rx * r - px, dy=ry * r - py, rot=phi, s=sc)
+        out.item.a = 1 - smooth(0.8, 1, p)
+        return out
+    # vacuum：行の端の先の一点へ、近い字から順に、進む向きへ伸びながら吸われる
+    rev = bool(hh(seed, 61) & 1)
+    acc = ctx.accent()
+    tx, ty = (geo.bx, (geo.y0 - size * 0.8) if rev else (geo.y1 + size * 0.8)) if V else (((geo.x0 - size * 0.8) if rev else (geo.x1 + size * 0.8)), geo.by)
+    dds = [math.hypot(tx - geo.cx[i], ty - geo.cy[i]) for i in range(n)]
+    dm = max([1.0] + dds)
+    arrived = 0
+    for i in range(n):
+        vx, vy, dd = tx - geo.cx[i], ty - geo.cy[i], dds[i]
+        k = clamp((dd - size * 0.8) / max(1.0, dm - size * 0.8))
+        q = clamp((p - k * 0.5) / 0.5)
+        if q >= 0.94:
+            arrived += 1
+        if q <= 0:
+            continue
+        if q >= 0.94:
+            out.g[i] = HIDE
+            continue
+        e = min(1.0, in_quad(q / 0.94))
+        bend = rs(seed, geo.rank[i], 63) * dd * 0.1 * math.sin(math.pi * e)
+        nx, ny = -vy / max(1.0, dd), vx / max(1.0, dd)
+        st = min(P["stretch"], 3 * q * q)
+        along, across = 1 + st, 1 - 0.3 * st / max(P["stretch"], 1e-6)
+        _gs(out, i, dx=vx * e + nx * bend, dy=vy * e + ny * bend, s=1 - 0.8 * e, sx=(1.0 if V else along) * (across if V else 1.0), sy=(along if V else across))
+    fr = arrived / max(n, 1)
+    pulse = 1 + 0.25 * math.sin(p * 40) * (1 - p)
+    R = size * (0.05 + 0.09 * fr) * pulse * (1 - smooth(0.9, 1, p))
+    if R > 0.3:
+        out.post.append(("circle", tx, ty, R, acc, 1.0))
+    ring = clamp((p - 0.86) / 0.14)
+    if 0 < ring < 1:
+        out.post.append(("ring", tx, ty, size * (0.15 + 0.5 * out_cubic(ring)), acc, max(1.0, size * 0.03 * (1 - ring)), 1 - ring))
+    return out
+
+
+# --- slices：描いた行を切り口ごとの片に割って動かす（溶ける・剥がれる・破り捨てる） ------------------------------
+
+_SLICE = {"mode": ("choice", ["melt", "peel", "tear"], "melt"), "bands_per_em": ("num", 2.0, 12.0, 6.6), "drip": ("num", 0.0, 3.0, 1.3), "stretch": ("num", 0.0, 2.0, 0.8),
+          "fold_at": ("num", 0.3, 0.95, 0.74), "turn_deg": ("num", 0.0, 90.0, 40.0), "open_deg": ("num", 0.0, 30.0, 7.0)}
+
+
+@register("exit", "slices", _SLICE)
+def slices(ctx, P):
+    geo, out, n = ctx.geo, ctx.new(), ctx.geo.n
+    p, size, seed, V = ctx.p, ctx.size, ctx.seed, ctx.geo.vert
+    pad = size * 0.35
+    if P["mode"] == "melt":
+        e = in_quad(p)
+        sxs, sys_ = 1 - 0.05 * p, 1 + P["stretch"] * in_quad(p)
+        ax, ay = geo.bx, geo.y0                   # 上端を止めて、下へ伸びる
+        for i in range(n):
+            _gs(out, i, dx=(geo.cx[i] - ax) * (sxs - 1), dy=(geo.cy[i] - ay) * (sys_ - 1), sx=sxs, sy=sys_)
+        x0, x1 = geo.x0 - pad, geo.x1 + pad
+        w = x1 - x0
+        nb = int(max(4, min(16, round(w / (size * (1.0 / P["bands_per_em"]))))))
+        bands = []
+        for k in range(nb):
+            drip = 0.5 + 0.5 * noise1(k * 0.6, seed)
+            spike = rr(seed, k, 312) if rr(seed, k, 311) < 0.3 else 0.0
+            bands.append({"kind": "band", "x0": x0 + k * w / nb, "x1": x0 + (k + 1) * w / nb + 0.6, "dx": 0.0, "dy": e * size * (0.1 + P["drip"] * drip + 1.1 * spike)})
+        out.slices = bands
+        out.item.color = mix(ctx.pal["text"], ctx.accent(), smooth(0.3, 0.9, p) * 0.45)
+        out.item.a = 1 - smooth(0.55, 1, p)
+        return out
+    if P["mode"] == "tear":
+        b = (geo.x0 - size * 0.3, geo.y0 - size * 0.3, geo.x1 + size * 0.3, geo.y1 + size * 0.3)
+        mid = (b[1] + b[3]) / 2 if V else (b[0] + b[2]) / 2
+        a0, a1 = (b[0], b[2]) if V else (b[1], b[3])
+        K = int(clamp(math.ceil((a1 - a0) / (size * 0.08)), 6, 48))
+        jag = []
+        for k in range(K + 1):
+            t = lerp(a0, a1, k / K)
+            off = rs(seed, k, 331) * size * 0.05 + noise1(k * 0.35, seed + 5) * size * 0.16
+            jag.append((t, mid + off) if V else (mid + off, t))
+        if V:
+            polyA = [(b[0], b[1] - size)] + jag + [(b[2], b[1] - size)]
+            polyB = [(b[0], b[3] + size)] + jag + [(b[2], b[3] + size)]
+        else:
+            polyA = [(b[0] - size, b[1])] + jag + [(b[0] - size, b[3])]
+            polyB = [(b[2] + size, b[1])] + jag + [(b[2] + size, b[3])]
+        piv = jag[-1]
+        o = out_cubic(clamp(p / 0.32))
+        v = clamp((p - 0.26) / 0.74)
+        th = P["open_deg"] * o + P["turn_deg"] * v * v
+        fall = ctx.H * 1.1 * v * v
+        side = size * 1.6 * v
+        a = 1 - smooth(0.82, 1, p)
+        sl = []
+        for sgn, poly in ((-1, polyA), (1, polyB)):
+            if V:
+                dx_, dy_ = sgn * side * 0.35 - side * 0.4, fall + sgn * size * 0.3 * v
+                rot = -sgn * th
+            else:
+                dx_, dy_ = sgn * side, fall * (1.0 if sgn < 0 else 0.85)
+                rot = sgn * th
+            sl.append({"kind": "poly", "pts": poly, "dx": dx_, "dy": dy_, "rot": rot, "pivot": piv, "a": a})
+        out.slices = sl
+        return out
+    # peel：折り目の線が斜めに行を横切り、剥がれた側が裏返って（裏の色で）めくれ、飛んでいく
+    v = (hh(seed, 311) >> 5) & 3
+    nx, ny = [0.83, -0.83, 0.83, -0.83][v], [0.56, 0.56, -0.56, -0.56][v]
+    bx0, by0, bx1, by1 = geo.x0 - size * 0.06, geo.y0 - size * 0.06, geo.x1 + size * 0.06, geo.y1 + size * 0.06
+    us = [c[0] * nx + c[1] * ny for c in ((bx0, by0), (bx1, by0), (bx0, by1), (bx1, by1))]
+    u0, u1 = min(us), max(us)
+    PE = P["fold_at"]
+    f = clamp(p / PE)
+    fly = clamp((p - PE) / (1 - PE))
+    s_ = lerp(u0, u1, 0.1 * f + 0.9 * f * f * (3 - 2 * f))
+    back = mix(mix(ctx.pal["text"], ctx.pal["bg"], 0.5), ctx.accent(), 0.18)
+    sl = []
+    if f < 1:
+        sl.append({"kind": "half", "n": (nx, ny), "s": s_, "dx": 0.0, "dy": 0.0, "rot": 0.0, "a": 1.0})
+    fa = 1 - in_quad(fly)
+    if fa > 0.01:
+        lift = size * (0.05 + 0.1 * f)
+        flap = {"kind": "half", "n": (nx, ny), "s": s_, "mirror": (nx, ny, s_), "dx": nx * lift, "dy": ny * lift, "rot": 0.0, "a": fa, "tint": (back, 1.0), "keep_after": fly <= 0}
+        if fly > 0:
+            m = size * 2.2 * fly * fly
+            flap["dx"], flap["dy"] = nx * m, ny * m - size * 1.2 * fly
+        sl.append(flap)
+    out.slices = sl
+    out.g = [HIDE] * n if False else out.g
     return out

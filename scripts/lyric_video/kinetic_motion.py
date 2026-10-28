@@ -159,7 +159,7 @@ def rot_v(x, y, deg):
 class GS:
     """1字の状態。字の中心の位置のずれ（dx, dy。行の座標＝アンカーからの相対 px）・その場で拡縮する倍率（s, sx, sy）・傾き（rot 度。時計回りが正）・
     斜め（skew 度）・不透明度の倍率（a）・色の置き換え（color）・字の差し替え（ch）・白抜き（outline）・窓（clipx・clipy＝字の中心からの px の範囲。字の外へ出る分は描かない）"""
-    __slots__ = ("hide", "dx", "dy", "s", "sx", "sy", "rot", "skew", "a", "color", "ch", "outline", "clipx", "clipy")
+    __slots__ = ("hide", "dx", "dy", "s", "sx", "sy", "rot", "skew", "a", "color", "ch", "outline", "clipx", "clipy", "pieces")
 
     def __init__(self, **k):
         self.hide = False
@@ -171,13 +171,14 @@ class GS:
         self.ch = None
         self.outline = False
         self.clipx = self.clipy = None
+        self.pieces = None      # (列数, 行数, 関数)：字を格子の小片に割り、小片ごとに動かす。関数 f(cx, cy, i, j) → None（描かない）／"id"（そのまま）／(dx, dy, rot, sx, sy, a)。cx・cy は字の中での小片の中心（-0.5〜0.5）
         for key, v in k.items():
             setattr(self, key, v)
 
     def identity(self):
         return (not self.hide and not self.dx and not self.dy and self.s == 1.0 and self.sx == 1.0 and self.sy == 1.0 and not self.rot
                 and not self.skew and self.a == 1.0 and self.color is None and self.ch is None and not self.outline
-                and self.clipx is None and self.clipy is None)
+                and self.clipx is None and self.clipy is None and self.pieces is None)
 
 
 HIDE = GS(hide=True)
@@ -204,6 +205,7 @@ class Out:
         self.post = []        # ("line", [(x, y)…], rgb, 太さ px, 不透明度) / ("rect", x, y, w, h, rgb, a) / ("circle", x, y, r, rgb, a) / ("poly", [(x, y)…], rgb, a)
         self.mask = None      # ("keep", [多角形…]) 多角形の内側だけ描く／("cut", [多角形…]) 多角形の内側を描かない（行の座標）
         self.window = None    # ("x" か "y", 下限, 上限)：行の座標（アンカーからの相対。動かない）の窓。窓の外は描かない
+        self.slices = None    # 描いた行を、切り口ごとの片に割って、片ごとに動かす（破り捨て・剥がし・溶ける）。片の形は下の dict（kinetic_motion_rt.draw_motion が読む）
         self.echo = None      # (dx, dy, a)：行の複写を1つ重ねる
         self.cursor = None    # (x, y0, y1, rgb)：打ち込みのカーソル（行の座標）
         self.p = 0.0          # この群の進み（run が入れる。空のフレームを許すかの判定が使う）
@@ -211,7 +213,7 @@ class Out:
     def at_rest(self):
         it = self.item
         return (all(s is None or s.identity() for s in self.g) and not it.dx and not it.dy and it.a == 1.0 and it.s == 1.0 and not it.rot
-                and it.color is None and not self.post and self.mask is None and self.window is None and self.echo is None and self.cursor is None)
+                and it.color is None and not self.post and self.mask is None and self.window is None and self.slices is None and self.echo is None and self.cursor is None)
 
 
 # ---------------------------------------------------------------------------

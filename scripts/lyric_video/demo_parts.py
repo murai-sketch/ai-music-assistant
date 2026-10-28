@@ -29,7 +29,7 @@ demo_parts.py
                                       # あわせて、格子の意匠×升目送り（つなぎ）と、境目の小さな空き（前の行の面を延ばす）の各1本。置き場は _work/_demo_T33/T2/。値と記号の対応は T2/_対応表_見せない.md
   python3 demo_parts.py T3            # 字の加工の原理5つ（縁・影・塗り・印・変形）× 代表の意匠3つ × 暗い地・白地。原理ごとに1本（意匠を行ごとに順に見せる）と、同じ文・同じ時刻の「掛けない」を左に並べた等倍版。
                                       # あわせて、2つ重ねた版（F）と、明朝に塗りの模様を掛けた版（G。白地だけ）。置き場は _work/_demo_T33/T3/。値と記号の対応は T3/_対応表_見せない.md
-  python3 demo_parts.py T5            # 入り・保持・退場の増補（W6）62 件。記号（A〜M）ごとに5件（M は4件）を行ごとに順に見せる1本と、同じ文・同じ時刻の「掛けない」を左に並べた等倍版。暗い地・白地。
+  python3 demo_parts.py T5            # 入り・保持・退場の増補（W6）62 件と、計画の例として足した 7 件（N・O）。記号（A〜O）ごとに5件（M は4件・J は3件・N は2件）を行ごとに順に見せる1本と、同じ文・同じ時刻の「掛けない」を左に並べた等倍版。暗い地・白地。
                                       # 置き場は _work/_demo_T33/T5/。値と記号の対応は T5/_対応表_見せない.md。--measure で 62 件が画に出ているかの測定（T5/_測定_見せない.md）だけを行う
   python3 demo_parts.py D1 --stills   # 静止画一覧も作る
 
@@ -1021,6 +1021,9 @@ T5_SERIES = {
     "K": ("hold", ["word_pulse", "counter_rock", "word_ride", "tick_shift", "beat_lean"]),
     "L": ("hold", ["gap_breath", "key_pulse", "read_cursor", "outline_blink", "track_step"]),
     "M": ("hold", ["twitch", "stare", "lag_one", "flicker_light"]),
+    # 計画の例として足した 7 件（入り 2・退場 5）。62 件の外
+    "N": ("enter", ["assemble", "stroke_order"]),
+    "O": ("exit", ["collapse", "vacuum_out", "melt", "peel_off", "tear_out"]),
 }
 T5_ROW = {"enter": 2.4, "exit": 3.0, "hold": 3.4}
 T5_TEXTS = [S1, S4, S2]
@@ -1061,7 +1064,7 @@ def _t5_series(sym, phase, names, look_tag, look_name, role, out_dir, table):
     for i, nm in enumerate(names):
         t0 = lines[i][1]
         d = kinetic_motion.load_design(phase, nm)
-        table.append(f"| {case} | 行{i + 1}（{t0:.1f}秒〜） | {phase}/{d['principle']}/{nm}（{d['label']}） | {'S1' if T5_TEXTS[i % 3] == S1 else 'S4' if T5_TEXTS[i % 3] == S4 else 'S2'} |")
+        table.append((case, i, f"| {case} | 行{i + 1}（{t0:.1f}秒〜） | {phase}/{d['principle']}/{nm}（{d['label']}） | {'S1' if T5_TEXTS[i % 3] == S1 else 'S4' if T5_TEXTS[i % 3] == S4 else 'S2'} |"))
     return [new, side]
 
 
@@ -1075,8 +1078,15 @@ def t5(out_dir=None, stills=False, series=None):
             if series and sym not in series:
                 continue
             made += _t5_series(sym, phase, names, look_tag, look_name, role, out_dir, table)
+    # 記号を絞って作ったとき（--series）も、前に作った記号の行を残す：行を {(ファイル名, 行番号): 文} で持ち越す
+    rows_path = out_dir / "_対応表_行.json"
+    keep = json.loads(rows_path.read_text(encoding="utf-8")) if rows_path.exists() else {}
+    for case, i, line in table:
+        keep[f"{case}|{i}"] = line
+    rows_path.write_text(json.dumps(keep, ensure_ascii=False, indent=0), encoding="utf-8")
+    table = [keep[k] for k in sorted(keep, key=lambda k: (k.split("|")[0].split("_")[2], k.split("|")[0].split("_")[1], int(k.split("|")[1])))]
     (out_dir / "_対応表_見せない.md").write_text(
-        "# T5 の対応表（ユーザーには見せない）\n\n入り・保持・退場の増補（W6）62 件。記号（A〜M）ごとに5件（M は4件）を、行ごとに順に見せる。"
+        "# T5 の対応表（ユーザーには見せない）\n\n入り・保持・退場の増補（W6）62 件と、計画の例として足した 7 件（N・O）。記号（A〜O）ごとに5件（M は4件・J は3件・N は2件）を、行ごとに順に見せる。"
         "「_並べ」は、左が同じ文・同じ時刻の「掛けない」（入り・保持・退場の動きなし）、右が動きあり（等倍。2160×1920）。\n\n"
         "記号：" + "、".join(f"{k}＝{v[0]}" for k, v in T5_SERIES.items()) + "\n\n"
         "地：暗い地＝demo-dark の heavy（角ゴ W9）、白地＝demo-white の heavy。文は S1・S4・S2 を順に使う（汎用の文だけ）。"
@@ -1085,7 +1095,7 @@ def t5(out_dir=None, stills=False, series=None):
     return made
 
 
-def t5_measure(out_dir=None):
+def t5_measure(out_dir=None, series=None):
     """62 件が画に出ているかの測定（人に見せない）。動きあり・なしを、行の全フレーム（30fps）で比べ、見える画素（RGB の差の最大値 2 以上）の割合の最大と、見えたフレームの数を出す。
     暗い地・白地。保持は T5 の行（3.4 秒）、入りは入りの長さ＋止まっている間、退場は退場の窓。結果は T5/_測定_見せない.md"""
     import numpy as np
@@ -1097,6 +1107,8 @@ def t5_measure(out_dir=None):
     try:
         for look_tag, (look_name, role) in T3_LOOKS.items():
             for sym, (phase, names) in T5_SERIES.items():
+                if series and sym not in series:
+                    continue
                 lines = _t5_rows(phase, names)
                 dur = lines[-1][2] + 1.0
                 rens = {}
@@ -1113,6 +1125,8 @@ def t5_measure(out_dir=None):
                     rens[with_] = kinetic.KineticRenderer(cap["image_path"], cap["plan"], cap["beats"], cap["style"], duration=dur, backgrounds=cap["backgrounds"], look=cap["look"])
                 for i, nm in enumerate(names):
                     t0, t1 = lines[i][1], lines[i][2]
+                    if i == len(names) - 1:
+                        t1 = dur - 0.03          # 最後の行は曲の長さまで延びる（退場は延びた終わりで起きる）
                     vis, mx, md = 0, 0.0, 0
                     nfr = 0
                     for k in range(int(t0 * 30), int(t1 * 30)):
@@ -1129,7 +1143,13 @@ def t5_measure(out_dir=None):
                     rows.append((phase, nm, look_tag, nfr, vis, mx, md))
     finally:
         kinetic.render_kinetic = saved
-    zero = [r for r in rows if r[4] == 0]
+    # 記号を絞って測ったとき（--series）も、前に測った行を残す
+    rows_path = out_dir / "_測定_行.json"
+    keep = json.loads(rows_path.read_text(encoding="utf-8")) if rows_path.exists() else {}
+    for r in rows:
+        keep[f"{r[0]}|{r[1]}|{r[2]}"] = list(r)
+    rows_path.write_text(json.dumps(keep, ensure_ascii=False, indent=0), encoding="utf-8")
+    rows = [tuple(v) for v in keep.values()]
     lines_out = ["# T5 の測定（人に見せない）", "",
                  "動きあり・なしを同じ文・同じ時刻で描き、行の全フレーム（30fps）で RGB の差の最大値が 2 以上の画素の割合（見える %）を取った。"
                  "見える%の最大が 0 の動きが「画に出ていない」。", "",
@@ -1164,7 +1184,7 @@ def main():
         kinetic.TRANS_FLICKER_CHECK = False
     if args.demo == "T5":
         if args.measure:
-            rows = t5_measure(args.out)
+            rows = t5_measure(args.out, args.series.split(",") if args.series else None)
             print(f"[DEMO] 測定 {len(rows)} 行")
             return
         for p in t5(args.out, args.stills, args.series.split(",") if args.series else None):

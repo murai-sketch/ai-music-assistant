@@ -1,0 +1,17 @@
+{
+ "principle": "slices",
+ "name": "tear_out",
+ "label": "破り捨て",
+ "note": "行がぎざぎざの線で二つに破れ、二つの片が回りながら開いて落ちる",
+ "phase": "exit",
+ "dur": {
+  "k": 0.38,
+  "min": 0.3,
+  "max": 0.75
+ },
+ "params": {
+  "mode": "tear",
+  "open_deg": 7,
+  "turn_deg": 40
+ }
+}

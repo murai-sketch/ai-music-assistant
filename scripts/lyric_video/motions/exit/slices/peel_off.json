@@ -1,0 +1,16 @@
+{
+ "principle": "slices",
+ "name": "peel_off",
+ "label": "ステッカー剥がし",
+ "note": "斜めの折り目が行を横切り、剥がれた側が裏返って（裏の色で）めくれ、飛んでいく",
+ "phase": "exit",
+ "dur": {
+  "k": 0.36,
+  "min": 0.3,
+  "max": 0.7
+ },
+ "params": {
+  "mode": "peel",
+  "fold_at": 0.74
+ }
+}
