@@ -6,7 +6,7 @@
  "scope": "line",
  "white_ok": true,
  "cost": "draw",
- "vertical": "none",
+ "vertical": "swap",
  "tool": "band",
  "top": 0.22,
  "bottom": 0.92,

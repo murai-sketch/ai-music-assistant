@@ -406,6 +406,11 @@ def has_layers(principle, design_name):
     return False
 
 
+def design_has_tag(principle, design_name):
+    """この意匠は、字に焼いた札を持つか（strew の tag）"""
+    return principle == "strew" and load_design(principle, design_name).get("tag") is not None
+
+
 def arrangement_has_face(arr):
     """arrange が実際に返したものが面を持つか：層（面・格子・区画）か、字に焼いた札（slot の tag）。has_layers の答えと一致しなければならない"""
     return bool(arr["layers"]) or any(s.get("tag") for s in arr["slots"])

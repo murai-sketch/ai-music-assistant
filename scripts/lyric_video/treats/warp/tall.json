@@ -6,7 +6,7 @@
  "scope": "line",
  "white_ok": true,
  "cost": "sprite",
- "vertical": "none",
+ "vertical": "swap",
  "per": "all",
  "sx": 0.84,
  "sy": 1.18

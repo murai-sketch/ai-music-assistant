@@ -1317,10 +1317,10 @@ class _Cut:
             if self.t_warp is not None and look is None:
                 raise RuntimeError(f"行{cut['index']}: 字の変形（warp）はテーマ付きの道（役の書体で幅を決める）だけに掛けます")
             if ((self.t_warp is not None or (self.t_mark is not None and self.t_mark["name"] != "bouten"))
-                    and cut["layout"] not in ("center", "left", "right", "diagonal")):
+                    and cut["layout"] not in ("center", "left", "right", "diagonal") and not vt and not new_layout):
                 from look import LookError
                 raise LookError(f"行{cut['index']}: 字の加工 {', '.join(r_['full'] for r_ in self.treats if r_['principle'] in ('warp', 'mark'))} は"
-                                   f" 構図 center・left・right・diagonal の行だけに掛けます（この行は {cut['layout']}。direction で layout を書いてください）")
+                                   f" 構図 center・left・right・diagonal・vertical（direction で指定した縦組み）の行だけに掛けます（この行は {cut['layout']}。direction で layout を書いてください）")
         self.overlay = None
         # karaoke（歌い進みの点灯）。未点灯の濃さは配色の組の指定が先、無ければ direction の karaoke
         self.karaoke = cut.get("entrance") == "karaoke" and look is not None
@@ -1468,8 +1468,31 @@ class _Cut:
         row_hs = [sz * (look["leading"] if look is not None else 1.1) for sz in sizes]
         total_h = sum(row_hs)
         y_cursor = -total_h / 2
+        vt_wp = None
+        vt_cell0 = None
+        if vt and self.t_warp is not None:
+            # 縦組みの字の変形（warp）：字ごとの大きさ・伸縮・送りの倍率（warp_params_v）。送りは字の高さの倍率 k × sy で、列の中の字の位置は送りの積み上げで決める
+            # （変形の無い行は、この枝を通らず、今までの式 (ci+0.5)*size*PITCH のまま）
+            vt_wp, vt_cell0, vt_ext = [], [], []
+            fi_ = 0
+            for ri_, row_ in enumerate(rows):
+                us_ = kinetic_vertical.units_of(row_)
+                ps_ = [kinetic_treat.warp_params_v(self.t_warp["d"], fi_ + ci0_, u_, sizes[ri_]) for u_, ci0_ in us_]
+                hang_ = len(row_) > 1 and row_[-1] in kinetic_vertical.HANG
+                cells_ = [sizes[ri_] * kinetic_vertical.PITCH * p_["pitch"] for p_ in ps_]
+                starts_, acc_ = [], 0.0
+                for c_ in cells_:
+                    starts_.append(acc_)
+                    acc_ += c_
+                vt_wp.append(ps_)
+                vt_cell0.append((starts_, cells_))
+                vt_ext.append(acc_ - (0.5 * cells_[-1] if hang_ else 0.0))        # ぶら下げた末尾の約物は 0.5 マスと数える（kinetic_vertical.col_extent と同じ）
+                fi_ += len(row_)
         if vt:
-            vt_top = -max(kinetic_vertical.row_extent(r) for r in rows) * sizes[0] * kinetic_vertical.PITCH / 2   # 段の頭をそろえる
+            if vt_wp is None:
+                vt_top = -max(kinetic_vertical.row_extent(r) for r in rows) * sizes[0] * kinetic_vertical.PITCH / 2   # 段の頭をそろえる
+            else:
+                vt_top = -max(vt_ext) / 2
         for ri, row in enumerate(() if new_layout else rows):
             rsize = sizes[ri]
             rg_ = cut.get("row_gaps")
@@ -1532,7 +1555,12 @@ class _Cut:
                     stroke = text_color
                 draw_ch = ch if vt else VERTICAL_MAP.get(ch, ch) if vertical else ch
                 wp = wrow[ci0] if (self.t_warp is not None and not (vt or vertical)) else None
-                gsize = rsize if vertical else (kinetic_treat.warp_gsize(rsize, wp["k"]) if wp is not None else csize(ch))
+                if vt_wp is not None:
+                    wp = dict(vt_wp[ri][ci], v=True)
+                    gsize = kinetic_treat.warp_gsize(rsize, wp["k"])
+                    wp["em"] = gsize
+                else:
+                    gsize = rsize if vertical else (kinetic_treat.warp_gsize(rsize, wp["k"]) if wp is not None else csize(ch))
                 gsw = max(gsize // 24, 3) if palette_bg is None else max(gsize // 40, 2)
                 if look is not None:
                     stroke, gsw = self._look_stroke(look, cut, gsize, fill, accent, palette_bg)
@@ -1556,7 +1584,13 @@ class _Cut:
                     alt = (alt_key, alt_g[0])
                 img, l, t, adv = g
                 w, h = img.size
-                if vt:
+                if vt and vt_wp is not None:
+                    # 変形のある縦組みの行：マス（送りの積み上げ）の中心から、枠（大きさ gsize）の中のインクの位置の分だけずらした画像の中心
+                    starts_, cells_ = vt_cell0[ri]
+                    cx = ((len(rows) - 1) / 2 - ri) * rsize * kinetic_vertical.COL_PITCH + (l + w / 2 - gsize / 2) + wp["dx"]
+                    cy = vt_top + starts_[ci] + cells_[ci] / 2 + (t + h / 2 - gsize / 2)
+                    angle = wp["deg"]
+                elif vt:
                     # 字の枠（マス）で揃える。マスの中心から、枠の中のインクの位置（l・t）の分だけずらした画像の中心
                     cx = ((len(rows) - 1) / 2 - ri) * rsize * kinetic_vertical.COL_PITCH + (l + w / 2 - rsize / 2)
                     cy = vt_top + (ci + 0.5) * rsize * kinetic_vertical.PITCH + (t + h / 2 - rsize / 2)
@@ -1660,7 +1694,7 @@ class _Cut:
             _x0, y0, _x1, y1 = self._bounds()
             if self.treats:
                 # 影・mark・変形が字の外へ出る分も上下の余白に入れる（edge は画像に焼いてあるので _bounds に入っている）
-                self.treat_ext = kinetic_treat.extent([r_ for r_ in self.treats if r_["principle"] != "edge"], self.size)
+                self.treat_ext = kinetic_treat.extent([r_ for r_ in self.treats if r_["principle"] != "edge"], self.size, vertical=vt)
                 y0, y1 = y0 - self.treat_ext[1], y1 + self.treat_ext[3]
             ax, ay = self.anchor
             margin = VERTICAL_MARGIN
@@ -1722,7 +1756,7 @@ class _Cut:
             raise LookError(f"行{self.cut['index']}: treat '{fi['full']}' は字 {fi['d']['min_size_px']}px 以上だけです（この行は {gsize}px）。小さい字に掛けると読めない")
         if not (warp_px or fill_on or edge_on):
             return g, key
-        wsig = (wp["sx"], wp["sy"], wp["shear"], wp["cut"]) if warp_px else None
+        wsig = (wp["sx"], wp["sy"], wp["shear"], wp["cut"]) + ((wp["em"],) if wp.get("v") else ()) if warp_px else None
         ink = kinetic_treat.fill_ink(fi["d"], tp, flat % 2) if fill_on else None
         sig = (wsig, None if ink is None else tuple(sorted(ink.items())), ed["full"] if edge_on else None,
                tuple(sorted(tp.items())) if (edge_on or fill_on) else None, gsize)
@@ -1778,13 +1812,19 @@ class _Cut:
             mc = kinetic_treat.MarkCtx(
                 cut["index"], [{"flat": g["flat"], "ch": g["ch"], "cx": g["cx"], "cy": g["cy"], "w": g["img"].width, "h": g["img"].height, "row": g["row"]}
                                for g in self.glyphs], self.n_rows, self.size, tp, self.anchor, lambda sz: sprites.fonts.get(font_path, sz),
-                self._key_flats, self._at_flats)
+                self._key_flats, self._at_flats, vertical=(bool(self.cut.get("vertical_typeset")) and self.cut["layout"] == "vertical") or bool(getattr(self, "_slots_vertical", False)))
             mark_d = dict(d)
             if d.get("tool") == "band":
                 mark_d["color"] = "#%02X%02X%02X" % tuple(band)       # 上で解いた帯の色（window の中なら意匠の色と同じ）
             elif light and "color_light" in d:
                 mark_d["color"] = d["color_light"]
             layers = kinetic_treat.mark_layers(mark_d, self.t_mark["name"], mc)
+            if self.layout_info is not None and self.layout_info.get("face") is not None:
+                # 構図の面（札・短冊・格子など）の上に置く線・帯：線の色が面の色に近いと見えない（要判定。止めない）
+                mcol = tuple(band) if d.get("tool") == "band" else kinetic_treat.color(mark_d.get("color", "text"), tp)
+                rf = kinetic_treat.contrast(mcol, tuple(self.layout_info["face"]))
+                if rf < 3.0:
+                    notes.append(f"{self.t_mark['full']}: 線・帯の色と構図の面の色の比 {rf:.2f}（3.0 未満。面の上で見えにくい。要判定）")
             for L in layers:
                 L["cx"], L["cy"] = (L["x0"] + L["x1"]) / 2, (L["y0"] + L["y1"]) / 2
                 L["w"], L["h"] = L["x1"] - L["x0"], L["y1"] - L["y0"]
@@ -1887,11 +1927,16 @@ class _Cut:
 
         cap = int(cut.get("max_px") or (look or {}).get("max_px") or 220)
         min_px = int(cut.get("min_px") or (look or {}).get("min_px") or 60)
+        # 字の加工（treat）が字の外へ出す量（edge は字の画像、shadow・mark は字の外）を、字を置ける幅・高さから引く（大きさが決まる前なので、上限の大きさ cap で見積もる。保守的）
+        tx_ = ty_ = 0.0
+        if self.treats:
+            e_ = kinetic_treat.extent(self.treats, cap, vertical=vt)
+            tx_, ty_ = float(math.ceil(max(e_[0], e_[2]))), float(math.ceil(max(e_[1], e_[3])))
         ctx = kinetic_layout.Ctx(
-            cut=cut, rows=rows, colors=pal, text_width=(look or {}).get("text_width", TEXT_WIDTH), ty=float(cut.get("text_y", 0.5)),
+            cut=cut, rows=rows, colors=pal, text_width=(look or {}).get("text_width", TEXT_WIDTH) - 2 * tx_, ty=float(cut.get("text_y", 0.5)),
             cap=cap, min_px=min_px, tracking=float((look or {}).get("tracking", 0.0)), leading=float(look["leading"]) if look is not None else 1.12,
             adv=adv, metrics=metrics, font=font, strict=bool((look or {}).get("strict")),
-            vertical=({"rows": rows, "size": int(cut["vertical_size"])} if vt else None), side=SIDE_MARGIN, vside=VERTICAL_MARGIN)
+            vertical=({"rows": rows, "size": int(cut["vertical_size"])} if vt else None), side=SIDE_MARGIN + tx_, vside=VERTICAL_MARGIN + ty_)
         try:
             arr = kinetic_layout.arrange(cut["layout"], design, ctx)
         except kinetic_layout.DesignError as e:
@@ -1912,9 +1957,29 @@ class _Cut:
             return max((text_color, bg_role), key=lambda c: kinetic_layout.contrast(c, face))
 
         glyphs = []
+        pal_key_tag = tuple(sorted((k_, str(v_)) for k_, v_ in pal.items()))      # 札の画像の鍵に入れる配色（面の層の鍵 pal_key と同じ作り）
+        if self.t_mark is not None and self.t_mark["name"] != "bouten":
+            # mark は段の箱（行・列）に置く：字の大きさが全部同じで、全部が横組みか全部が縦組みの構図だけ
+            if len({int(q["size"]) for q in arr["slots"]}) > 1:
+                from look import LookError
+                raise LookError(f"行{cut['index']}: treat '{self.t_mark['full']}' は、字の大きさが揃わない構図（{cut['layout']}/{design}）には掛けません（線や帯の位置を字の大きさ1つで決める）")
+            if len({q["mode"] for q in arr["slots"]}) > 1:
+                from look import LookError
+                raise LookError(f"行{cut['index']}: treat '{self.t_mark['full']}' は、横組みと縦組みが混ざる構図（{cut['layout']}/{design}）には掛けません")
+        self._slots_vertical = bool(arr["slots"]) and all(q["mode"] == "v" for q in arr["slots"])
         for order, sl in enumerate(sorted(arr["slots"], key=lambda q: q["flat"])):
             gsize = int(sl["size"])
             tag = sl.get("tag")
+            tflat = sl["flat"] if self.treats else None
+            wp, gsz = None, gsize
+            if self.t_warp is not None and sl["mode"] == "h":
+                wp = kinetic_treat.warp_params(self.t_warp["d"], sl["flat"], sl["ch"], gsize)
+            elif self.t_warp is not None:
+                wp = dict(kinetic_treat.warp_params_v(self.t_warp["d"], sl["flat"], sl["ch"], gsize), v=True)
+            if wp is not None:
+                gsz = kinetic_treat.warp_gsize(gsize, wp["k"])
+                if sl["mode"] == "v":
+                    wp["em"] = gsz
             forced = False
             if sl.get("color"):
                 fill = accent if sl["color"] == "accent" else text_color
@@ -1928,31 +1993,57 @@ class _Cut:
                 is_acc = accent_of(sl)
                 fill = accent if is_acc else text_color
             flat_ink = bool(tag) or ink_role != "text" or bool(sl.get("color"))     # 面の上に直に載る字：縁取りは付けない
-            if look is not None and not flat_ink:
-                stroke, gsw = self._look_stroke(look, cut, gsize, fill, accent, palette_bg)
-            elif flat_ink:
-                stroke, gsw = fill, 0
-            else:
-                stroke, gsw = stroke_color, (max(gsize // 24, 3) if palette_bg is None else max(gsize // 40, 2))
-            if is_acc and palette_bg is not None and _hex(accent) == _hex(stroke):
-                stroke = text_color
+
+            def stroke_of(fill_, gz=gsz):
+                if look is not None and not flat_ink:
+                    st_, sw_ = self._look_stroke(look, cut, gz, fill_, accent, palette_bg)
+                elif flat_ink:
+                    st_, sw_ = fill_, 0
+                else:
+                    st_, sw_ = stroke_color, (max(gz // 24, 3) if palette_bg is None else max(gz // 40, 2))
+                if is_acc and palette_bg is not None and _hex(accent) == _hex(st_):
+                    st_ = text_color
+                return st_, sw_
+
+            stroke, gsw = stroke_of(fill)
+            if tflat is not None:
+                # 字の加工（treat）：地の色に反転する字（mark/reverse・spot）／縁を名指しした字（縁は edge が決める）。通常の経路（_Cut.__init__ の字を組むループ）と同じ
+                if tflat in self.t_invert:
+                    fill = self.tpal["bg"]
+                    stroke, gsw = stroke_of(fill)
+                if self.t_edge is not None and self._treat_on(self.t_edge, tflat, sl["ch"]):
+                    stroke, gsw = fill, 0
             vflag = sl["mode"] == "v"
             ch = sl["ch"]
-            g, key = make_glyph(ch, font_path, gsize, fill, stroke, gsw, vert=vflag)
+            g, key = make_glyph(ch, font_path, gsz, fill, stroke, gsw, vert=vflag, flat=tflat, wp=wp)
+            sil_ = self._sils.get(key) if (tflat is not None and not tag and not sl.get("treat")) else None
             alt = None
             if self.karaoke and is_acc:
-                st2, gsw2 = self._look_stroke(look, cut, gsize, text_color, accent, palette_bg)
-                alt_g, alt_key = make_glyph(ch, font_path, gsize, text_color, st2, gsw2, vert=vflag)
+                st2, gsw2 = self._look_stroke(look, cut, gsz, text_color, accent, palette_bg)
+                if tflat is not None and self.t_edge is not None and self._treat_on(self.t_edge, tflat, ch):
+                    st2, gsw2 = text_color, 0
+                alt_g, alt_key = make_glyph(ch, font_path, gsz, text_color, st2, gsw2, vert=vflag, flat=tflat, wp=wp)
                 alt = (alt_key, alt_g[0])
             img, l, t, adv_ = g
             w, h = img.size
+            wdeg = 0.0
             if sl["mode"] == "h":
                 a_, d_ = metrics(gsize)
                 ecx, ecy = sl["x"] + adv(ch, gsize) / 2, sl["y"] + (a_ + d_) / 2          # 字の枠（送りと行の高さ）の中心
-                cx, cy = sl["x"] + l + w / 2, sl["y"] + t + h / 2
+                if wp is None:
+                    cx, cy = sl["x"] + l + w / 2, sl["y"] + t + h / 2
+                else:
+                    # 変形（warp）した字：枠（送りと行の高さ）の中心を保って置く（小さくした・縮めた字がマスの中で寄らない）。傾き・段違いは字の置き場で扱う
+                    a2_, d2_ = metrics(gsz)
+                    cx, cy = ecx - adv_ / 2 + l + w / 2, ecy - (a2_ + d2_) / 2 + t + h / 2 + wp["dy"]
+                    wdeg = wp["deg"]
             else:
                 ecx, ecy = sl["x"], sl["y"]
-                cx, cy = sl["x"] + (l + w / 2 - gsize / 2), sl["y"] + (t + h / 2 - gsize / 2)
+                if wp is None:
+                    cx, cy = sl["x"] + (l + w / 2 - gsize / 2), sl["y"] + (t + h / 2 - gsize / 2)
+                else:
+                    cx, cy = sl["x"] + (l + w / 2 - gsz / 2) + wp["dx"], sl["y"] + (t + h / 2 - gsz / 2)
+                    wdeg = wp["deg"]
             if sl.get("treat"):
                 img = kinetic_layout.treat_glyph(img, sl["treat"], sl.get("treat_px", 12), seed + sl["flat"])
                 key = ("treat", sl["treat"], sl.get("treat_px", 12), seed + sl["flat"], key)
@@ -1962,13 +2053,17 @@ class _Cut:
             if tag:
                 size_t = int(round(gsize * (1 + 2 * tag["pad"])))
                 off = (cx - ecx, cy - ecy)
-                tkey = ("tag", design, str(tag["fill"]), size_t, tag["seed"])
-                img = kinetic_layout.bake_tag(img, tag["panel"], kinetic_layout.color(tag["fill"], pal), off, size_t, pal, tag["seed"])
+                # 鍵に札の色（配色で解いた後の色）と配色を入れる。役の名前（"accent" など）だけだと、配色を替えて続けて描いたとき前の色の札が出る
+                tag_rgb = kinetic_layout.color(tag["fill"], pal)
+                tkey = ("tag", design, str(tag["fill"]), tuple(tag_rgb), pal_key_tag, size_t, tag["seed"])
+                img = kinetic_layout.bake_tag(img, tag["panel"], tag_rgb, off, size_t, pal, tag["seed"])
                 key = (tkey, key)
                 if alt is not None:
-                    alt = ((tkey, alt[0]), kinetic_layout.bake_tag(alt[1], tag["panel"], kinetic_layout.color(tag["fill"], pal), off, size_t, pal, tag["seed"]))
+                    alt = ((tkey, alt[0]), kinetic_layout.bake_tag(alt[1], tag["panel"], tag_rgb, off, size_t, pal, tag["seed"]))
                 cx, cy = ecx, ecy
-            gl = {"key": key, "img": img, "cx": cx, "cy": cy, "order": order, "row": sl["row"], "angle": sl.get("angle", 0.0), "mis": []}
+            gl = {"key": key, "img": img, "cx": cx, "cy": cy, "order": order, "row": sl["row"], "angle": sl.get("angle", 0.0) + wdeg, "mis": []}
+            if tflat is not None:
+                gl["flat"], gl["ch"], gl["gsize"], gl["sil"] = tflat, ch, gsz, sil_
             if look is not None and cut.get("accent_mode") == "glow":
                 gl["glow_src"] = (ch, gsize)       # 光（_build_glow）の元。通常の経路（_Cut.__init__ の字を組むループ）と同じ
             if vt or vflag:
@@ -6799,9 +6894,14 @@ def arrange_vertical(plan, direction, theme, vdefaults, words=None, use_lcs=Fals
             # 外へ出す量は大きさで決まるので、大きさが落ち着くまで繰り返す（量は大きさの増加関数。1つ前の大きさで引くので、足りなくなる側には間違えない）
             treats_ = [kinetic_treat.resolve([e])[0] for e in c["treat"]]
             w_all = float(base_w if base_w is not None else kinetic_vertical.USABLE_W)
+            # 変形（warp）は字の送りを k × sy 倍にする（warp_params_v の pitch）。列の長さの見積もりは、その最大の倍率で割った高さで行う（保守的。倍率が 1 以下なら今までと同じ）
+            warp_ = next((r_ for r_ in treats_ if r_["principle"] == "warp"), None)
+            pitch_max = 1.0
+            if warp_ is not None:
+                pitch_max = max([1.0] + [kinetic_treat.warp_params_v(warp_["d"], k_, ch_, 100)["pitch"] for k_, ch_ in enumerate(flat)])
             for _ in range(8):
-                el, et, er, eb = kinetic_treat.extent(treats_, size)
-                rows2, size2 = kinetic_vertical.arrange(flat, mid, max_col, max(c_height - et - eb, 1.0), cap, min_px, forced=forced,
+                el, et, er, eb = kinetic_treat.extent(treats_, size, vertical=True)
+                rows2, size2 = kinetic_vertical.arrange(flat, mid, max_col, max(c_height - et - eb, 1.0) / pitch_max, cap, min_px, forced=forced,
                                                         usable_w=max(w_all - 2 * max(el, er), 1.0))
                 if size2 >= size:
                     break

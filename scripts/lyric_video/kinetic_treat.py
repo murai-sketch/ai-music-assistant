@@ -39,6 +39,7 @@ MAX_TREATS = 2                              # 1カットの上限（edge・fill�
 SS = 3                                      # 面・線の描画の超サンプリング
 W, H = 1080, 1920
 MIN_SIZE_PX = 60                            # 掛けてよい字の大きさの下限の既定（読み字の下限）
+LAYOUT_MARK_OK = ("plate", "cell", "zone", "page")      # mark を掛けられる構図の原理（段の箱が定まる）。ほかは字が散る・道に沿う・1字を大きく置くので、箱が無い
 STROKE_OK_PX = 12                           # パターン系の塗り・袋文字などが成り立つ字の線幅の目安（線引きの根拠は未検証）
 SCOPES = ("line", "head", "key", "kanji", "kana", "at")
 VERTICALS = ("same", "rotate", "swap", "none")
@@ -66,7 +67,7 @@ _SCHEMA = {
     "shadow": {"mode", "steps", "dx", "dy", "step_px", "step_min", "blur", "color", "alpha", "fade", "ink", "gap"},
     "fill": {"mode", "amount", "pitch", "duty", "deg", "lo", "hi", "width", "at", "split_at", "colors", "period"},
     "mark": {"tool", "sides", "px", "color", "pad", "len", "top", "bottom", "alpha", "under", "shape", "r", "dy", "on", "invert", "invert_text",
-             "size_k", "at", "line_px", "over_text", "karaoke_only", "color_light", "fit_window"},
+             "size_k", "at", "line_px", "over_text", "karaoke_only", "color_light", "fit_window", "v_axis"},
     "warp": {"per", "shear", "sx", "sy", "size_k", "deg", "dy", "amp", "period", "at", "dx", "gap"},
 }
 _LINE_KEYS = {"px", "color", "dx", "dy", "dash", "inset"}
@@ -75,7 +76,8 @@ _LINE_KEYS = {"px", "color", "dx", "dy", "dash", "inset"}
 # period・amp は「字の数」「大きさの比」で、時間ではない
 WARP_TIME_KEYS = {"t", "time", "sec", "seconds", "ms", "speed", "hz", "freq", "frequency", "phase", "fps", "frame", "frames", "dur", "duration",
                   "delay", "ease", "loop", "tl", "animate", "anim", "wiggle_hz"}
-WARP_STATIC_PARAMS = {"warp_params": ("d", "flat", "ch", "size"), "warp_extent": ("d", "size"), "warp_gsize": ("base", "k")}
+WARP_STATIC_PARAMS = {"warp_params": ("d", "flat", "ch", "size"), "warp_params_v": ("d", "flat", "ch", "size"),
+                      "warp_extent": ("d", "size", "vertical"), "warp_gsize": ("base", "k")}
 WARP_TIME_PARAMS = {"tl", "time", "sec", "seconds", "frame", "fps", "phase", "now", "dur", "duration"}
 
 _SIZE_EXPR = re.compile(r"^(-?)size\*(-?[0-9]*\.?[0-9]+)$")
@@ -278,6 +280,8 @@ def _check_mark(where, d):
                 _fail(where, "fit_window: true の帯の color（と color_light）は {\"mix\": [色, 色, 0〜1]} で書いてください（混色の割合を配色ごとに解く）")
         if "under" in d and not isinstance(d["under"], bool):
             _fail(where, "under は true / false で書いてください")
+        if d.get("v_axis", "across") not in ("across", "along"):
+            _fail(where, "v_axis（縦組みでの帯の割合の向き）は across（列を横切る向き。右の縁から）/ along（列に沿う向き。頭から）のどちらかで書いてください")
     elif tool == "enclose":
         if d.get("shape") not in ("ellipse", "kagi"):
             _fail(where, "enclose の shape は ellipse / kagi のどちらかで書いてください")
@@ -525,17 +529,32 @@ def check_line(n, item, theme, src="direction", plain=False):
         raise LookError(f"{src}: 行{n} の treat はテーマを使う曲でだけ使えます（配色の bg・text・sub から色を決め、字の大きさと下限 60px の検査を同じ経路で行う）")
     layout = item.get("layout")
     ent = item.get("entrance", "cut")
-    fill, edge, mark, warp = pick(res, "fill"), pick(res, "edge"), pick(res, "mark"), pick(res, "warp")
-    if layout in kinetic_layout.PRINCIPLES:
-        raise LookError(f"{src}: 行{n} の treat は構図の原理（layout: {layout}）の行には掛けません（面・札・区画と字の加工が重なる。この組み合わせは未対応）")
+    fill, edge, mark, warp, shadow = pick(res, "fill"), pick(res, "edge"), pick(res, "mark"), pick(res, "warp"), pick(res, "shadow")
+    on_layout = layout in kinetic_layout.PRINCIPLES
+    if on_layout:
+        # 構図の原理（面・格子・区画・札・道に字を置く行）に掛けられるのは、字のスプライトに焼く加工（edge・fill・warp の一部）と、字ごとの影（shadow）、
+        # 段（行・列）の箱が定まる構図の mark。字の置き場を構図が決めるので、字の送りを変える変形は掛けられない
+        design = item.get(layout)
+        if mark is not None and mark["name"] != "bouten":
+            if layout not in LAYOUT_MARK_OK:
+                raise LookError(f"{src}: 行{n} の treat '{mark['full']}' は構図 {', '.join(LAYOUT_MARK_OK)} の行だけに掛けます（書いたのは {layout}。"
+                                f"字が散る・道に沿う・1字を大きく置く構図には、段の箱が無く、線や帯の置き場が定まらない）")
+        if mark is not None and mark["name"] == "bouten":
+            raise LookError(f"{src}: 行{n} の treat 'mark/bouten' は構図の原理（layout: {layout}）の行には掛けません（傍点は karaoke の通常の行の字の上に灯る）")
+        if warp is not None:
+            why = warp_layout_problem(warp["d"])
+            if why:
+                raise LookError(f"{src}: 行{n} の treat '{warp['full']}' は構図の原理（layout: {layout}）の行には掛けません（{why}）")
+        if shadow is not None and design is not None and kinetic_layout.design_has_tag(layout, design):
+            raise LookError(f"{src}: 行{n} の treat '{shadow['full']}' は札つきの意匠（{layout}/{design}）には掛けません（札に影があり、字の影と二重になる）")
     vertical = layout == "vertical"
     for r in res:
-        if vertical and r["d"]["vertical"] in ("none", "swap", "rotate"):
+        if vertical and r["d"]["vertical"] in ("none", "rotate"):
             raise LookError(f"{src}: 行{n} の treat '{r['full']}' は縦組みの行（layout: vertical）には掛けません（縦組みでの扱い {r['d']['vertical']} は未実装）")
-    if mark is not None and layout not in (None, "center", "left", "right", "diagonal"):
-        raise LookError(f"{src}: 行{n} の treat '{mark['full']}' は layout: center・left・right・diagonal の行だけに掛けます（書いたのは {layout}。字が道や弧に沿う行では行の矩形が定まらない）")
-    if warp is not None and layout not in (None, "center", "left", "right", "diagonal"):
-        raise LookError(f"{src}: 行{n} の treat '{warp['full']}' は layout: center・left・right・diagonal の行だけに掛けます（書いたのは {layout}）")
+    if mark is not None and not on_layout and layout not in (None, "center", "left", "right", "diagonal", "vertical"):
+        raise LookError(f"{src}: 行{n} の treat '{mark['full']}' は layout: center・left・right・diagonal・vertical の行だけに掛けます（書いたのは {layout}。字が道や弧に沿う行では行の矩形が定まらない）")
+    if warp is not None and not on_layout and layout not in (None, "center", "left", "right", "diagonal", "vertical"):
+        raise LookError(f"{src}: 行{n} の treat '{warp['full']}' は layout: center・left・right・diagonal・vertical の行だけに掛けます（書いたのは {layout}）")
     if fill is not None:
         if ent == "karaoke":
             raise LookError(f"{src}: 行{n} の treat '{fill['full']}'（字の面の塗り）は karaoke の行には掛けません（未点灯の濃さの基準が崩れる）")
@@ -562,8 +581,11 @@ def check_line(n, item, theme, src="direction", plain=False):
 
 def item_from_cut(cut, ents):
     """プランの行 → check_line が読む「行の項目」。プランの欄の名前は direction の項目と一部違う（ink→read_ink）"""
-    return {"treat": ents, "layout": cut.get("layout"), "entrance": cut.get("entrance", "cut"), "ink": cut.get("read_ink"),
-            "hold": cut.get("hold"), "bouten": cut.get("bouten")}
+    it = {"treat": ents, "layout": cut.get("layout"), "entrance": cut.get("entrance", "cut"), "ink": cut.get("read_ink"),
+          "hold": cut.get("hold"), "bouten": cut.get("bouten")}
+    if cut.get("layout") in kinetic_layout.PRINCIPLES:
+        it[cut["layout"]] = cut.get("layout_design")        # 構図の意匠の名前（direction の行の項目 <原理>: <意匠> と同じ置き場）
+    return it
 
 
 def check_cut(cut, theme):
@@ -925,6 +947,29 @@ def warp_params(d, flat, ch, size):
     return out
 
 
+def warp_params_v(d, flat, ch, size):
+    """縦組みの行の1字の変形（warp_params と同じ項目に、"dx"（列を横切る向きのずれ px）と "pitch"（字の送りの倍率＝k × sy）を足したもの）。
+    縦組みでは、字を列の流れの向き（下）へはずらさない：alt（段違い）の上下のずれは列を横切る向き（dx）へ、head（頭字）の他の字のずれは無し。
+    送り（pitch）は字の大きさの倍率 k と縦の伸縮 sy の積（横組みで送りを sx 倍するのに当たる）。時刻の引数を持たない（warp_params と同じ）"""
+    p = dict(warp_params(d, flat, ch, size))
+    p["dx"] = p["dy"] if d["per"] == "alt" else 0.0
+    p["dy"] = 0.0
+    p["pitch"] = p["k"] * p["sy"]
+    return p
+
+
+def warp_layout_problem(d):
+    """構図の原理の行に掛けられない warp の理由（掛けられるなら None）。構図が字の置き場（送り・マス・区画）を決めるので、送りを変える変形
+    （平体＝横に広げる sx>1、字を大きくする size_k>1・大小の波・頭字）は、隣の字に重なる・マスからはみ出す。字の画の変形（斜体・傾き・段違い・断ち切り・長体・小さくする）だけ掛けられる"""
+    sx = float(d.get("sx", 1.0))
+    k = 1.0 + float(d["amp"]) if d["per"] == "wave" else float(d.get("size_k", 1.0))
+    if sx > 1.0:
+        return f"字を横に {sx} 倍に広げる変形は、構図が決めた字の送り・マスからはみ出して隣の字に重なる"
+    if k > 1.0:
+        return f"字を最大 {k:g} 倍に大きくする変形は、構図が決めた字の送り・マスからはみ出して隣の字に重なる"
+    return None
+
+
 def warp_is_identity(p):
     return (p["k"] == 1.0 and p["sx"] == 1.0 and p["sy"] == 1.0 and p["shear"] == 0.0 and p["deg"] == 0.0 and p["dy"] == 0.0 and p["cut"] is None)
 
@@ -937,8 +982,14 @@ def warp_sprite(img, l, t, adv, p):
         w, h = img.size
         nw, nh = max(int(round(w * sx)), 1), max(int(round(h * sy)), 1)
         img = img.resize((nw, nh), Image.LANCZOS)
-        l = l * sx
-        t = t + (h - nh) / 2.0
+        if p.get("v"):
+            # 縦組み：字の枠（マス。大きさ em）の中心を基準に倍にする（インクの中心の枠の中心からのずれを倍にして、画像の端 l・t に直す）
+            em = float(p["em"])
+            l = (l + w / 2.0 - em / 2.0) * sx + em / 2.0 - nw / 2.0
+            t = (t + h / 2.0 - em / 2.0) * sy + em / 2.0 - nh / 2.0
+        else:
+            l = l * sx
+            t = t + (h - nh) / 2.0
         adv = adv * sx
     if p["shear"]:
         w, h = img.size
@@ -967,8 +1018,26 @@ def warp_sprite(img, l, t, adv, p):
     return img, l, t, adv
 
 
-def warp_extent(d, size):
-    """warp が字の外へ出す量 (左, 上, 右, 下)（幅の増減は warp_chars の幅で見る）"""
+def warp_extent(d, size, vertical=False):
+    """warp が字の外へ出す量 (左, 上, 右, 下)（幅の増減は warp_chars の幅で見る）。
+    vertical＝縦組みの行：字の流れの向き（下）の増減は送り（warp_params_v の pitch）で見るので、ここは列を横切る向きの量（斜体・傾き・段違い・平体の広がり）と傾きの上下"""
+    if vertical:
+        x = y = 0.0
+        if d.get("shear"):
+            x = abs(d["shear"]) * size * 0.5 + 1
+        if d.get("deg"):
+            x = max(x, math.sin(math.radians(abs(d["deg"]))) * size * 0.5)
+            y = max(y, math.sin(math.radians(abs(d["deg"]))) * size * 0.5)
+        if d["per"] == "alt" and d.get("dy") is not None:
+            x = max(x, abs(num(d["dy"], size)))
+        if d.get("sx", 1.0) > 1.0:
+            x = max(x, (float(d["sx"]) - 1.0) * size * 0.5)
+        k = 1.0 + float(d["amp"]) if d["per"] == "wave" else float(d.get("size_k", 1.0))
+        if k > 1.0:
+            x = max(x, (k - 1.0) * size * 0.5)          # 大きくした字は列を横切る向きへ張り出す
+        if d.get("dx") is not None:
+            x = max(x, abs(num(d["dx"], size)))
+        return (x, y, x, y)
     x = y = 0.0
     if d.get("shear"):
         x = abs(d["shear"]) * size * 0.5 + 1
@@ -995,8 +1064,9 @@ class MarkCtx:
     """mark の位置を決める材料。座標は行の座標（アンカーからの相対。字の cx・cy と同じ）。
     glyphs：[{"flat","ch","cx","cy","w","h"}]（静止した位置の字の画像の枠）、rows：行（段）ごとの字の並び。size：行の字の大きさ"""
 
-    def __init__(self, cut_index, glyphs, rows, size, pal, anchor, font, key_flats, at_flats, em_of_row=None):
+    def __init__(self, cut_index, glyphs, rows, size, pal, anchor, font, key_flats, at_flats, em_of_row=None, vertical=False):
         self.cut_index = cut_index
+        self.vertical = vertical          # 縦組みの行：row は列。row_box は列の箱（x が列を横切る向き、y が列に沿う向き）
         self.glyphs = glyphs
         self.rows = rows
         self.size = float(size)
@@ -1010,6 +1080,13 @@ class MarkCtx:
         gs = [g for g in self.glyphs if g["row"] == r]
         if not gs:
             return None
+        if self.vertical:
+            # 列の箱：列に沿う向き（y）は字のインクの範囲、列を横切る向き（x）はインクと字の枠（マス）の広いほう（横組みの行の箱の x と y を入れ替えた作り）
+            iy0, iy1 = min(g["cy"] - g["h"] / 2 for g in gs), max(g["cy"] + g["h"] / 2 for g in gs)
+            ix0, ix1 = min(g["cx"] - g["w"] / 2 for g in gs), max(g["cx"] + g["w"] / 2 for g in gs)
+            cxm = sum(g["cx"] for g in gs) / len(gs)
+            em0, em1 = cxm - self.size / 2.0, cxm + self.size / 2.0
+            return {"x0": min(ix0, em0), "x1": max(ix1, em1), "ink_x0": ix0, "ink_x1": ix1, "em_x0": em0, "em_x1": em1, "y0": iy0, "y1": iy1}
         x0, x1 = min(g["cx"] - g["w"] / 2 for g in gs), max(g["cx"] + g["w"] / 2 for g in gs)
         iy0, iy1 = min(g["cy"] - g["h"] / 2 for g in gs), max(g["cy"] + g["h"] / 2 for g in gs)
         cyc = sum(g["cy"] for g in gs) / len(gs)
@@ -1078,7 +1155,7 @@ def _no_font(_px):
     raise RuntimeError("mark_extent は書体を引きません（層の箱だけを使う）")
 
 
-def mark_extent(d, size):
+def mark_extent(d, size, vertical=False):
     """mark が字の外へ出る量 (左, 上, 右, 下)。行の幅・高さの見積もりに足す。字の枠（size 四方）の外へ出る分。
     **層を置く関数（mark_layers）と同じ幾何から出す**（見積もりと実際を別計算にしない）：size 四方の字1つの行を模型にして
     mark_layers を呼び、層の箱が字の枠からはみ出す量を取る。層の画像は作らない（build は呼ばない）。
@@ -1087,14 +1164,14 @@ def mark_extent(d, size):
         return tuple(num(v, size) for v in d["extra_px"])
     if d["tool"] == "glyph_mark" and d["shape"] == "dot":
         return (0.0, 0.0, 0.0, 0.0)          # 傍点は層ではなく描画器が描く（既存の傍点と同じ扱い）
-    ck = (json.dumps(d, sort_keys=True), round(float(size), 3))
+    ck = (json.dumps(d, sort_keys=True), round(float(size), 3), bool(vertical))
     hit = _EXTENT_CACHE.get(ck)
     if hit is not None:
         return hit
     size = float(size)
     h = size / 2.0
     mc = MarkCtx(0, [{"flat": 0, "ch": "あ", "cx": 0.0, "cy": 0.0, "w": size, "h": size, "row": 0}], 1, size, _MODEL_PAL, (0.0, 0.0), _no_font,
-                 {0}, {0})
+                 {0}, {0}, vertical=vertical)
     out = [0.0, 0.0, 0.0, 0.0]
     for L in mark_layers(d, "extent", mc):
         if not L.get("full"):
@@ -1137,6 +1214,34 @@ def mark_layers(d, name, mc):
         full = ln == "full"
         regions = [mc.block_box()] if blockwise else [mc.row_box(r) for r in range(mc.rows)]
         for bi, b in enumerate([b for b in regions if b]):
+            if mc.vertical and not blockwise:
+                # 縦組みの行の列ごとの線（下線は列の右、取り消し線は列の中心を、列に沿って引く。日本語の縦組みの傍線は右側）。
+                # 罫の top / bottom / mid は横組みの行の上 / 下 / 中、縦組みでは列の左 / 右 / 中心にあたる。箱（四方）と天地の罫（rules_tb）は行ごとではなく版面なので、向きによらず同じ
+                if full:
+                    y0, y1 = -mc.anchor[1], H - mc.anchor[1]
+                elif ln == "row":
+                    y0, y1 = b["y0"], b["y1"]
+                else:
+                    half = num(ln, size) / 2.0
+                    y0, y1 = (b["y0"] + b["y1"]) / 2 - half, (b["y0"] + b["y1"]) / 2 + half
+                segs = []
+                right_x, left_x = b["x1"] + pad[2], b["x0"] - pad[0] - px
+                if "bottom" in sides:
+                    segs.append((right_x, y0, right_x + px, y1))
+                if "top" in sides:
+                    segs.append((left_x, y0, left_x + px, y1))
+                if "mid" in sides:
+                    xx = (b["em_x0"] + b["em_x1"]) / 2.0
+                    segs.append((xx - px / 2, y0, xx + px / 2, y1))
+                lx0, ly0 = min(s_[0] for s_ in segs), min(s_[1] for s_ in segs)
+                lx1, ly1 = max(s_[2] for s_ in segs), max(s_[3] for s_ in segs)
+
+                def drawer(sh, segs=segs):
+                    for s_ in segs:
+                        sh.rect(s_[0], s_[1], s_[2], s_[3], alpha)
+
+                add((bi, tuple(sides), "v"), lx0, ly0, lx1, ly1, 2, drawer, col, "over", full=False)
+                continue
             if full:
                 x0, x1 = -mc.anchor[0], W - mc.anchor[0]
             elif ln == "row":
@@ -1174,15 +1279,26 @@ def mark_layers(d, name, mc):
             b = mc.row_box(r)
             if not b:
                 continue
-            y0, y1 = b["em_y0"] + top * size, b["em_y0"] + bottom * size
-            x0, x1 = b["x0"] - pad[0], b["x1"] + pad[2]
+            if mc.vertical:
+                # 縦組みの列の帯：v_axis が across（既定）なら列を横切る向きの帯（字の枠の右の縁から top〜bottom の割合）を列の長さいっぱいに、
+                # along なら列に沿う向きの帯（列の頭から top〜bottom の割合。bottom が 1 を超えた分は字の大きさの倍率で列の尻の先へ）を列の幅いっぱいに
+                if d.get("v_axis", "across") == "along":
+                    length = b["y1"] - b["y0"]
+                    y0, y1 = b["y0"] + top * length, b["y1"] + (bottom - 1.0) * size
+                    x0, x1 = b["x0"] - pad[0], b["x1"] + pad[2]
+                else:
+                    x0, x1 = b["em_x1"] - bottom * size, b["em_x1"] - top * size
+                    y0, y1 = b["y0"] - pad[1], b["y1"] + pad[3]
+            else:
+                y0, y1 = b["em_y0"] + top * size, b["em_y0"] + bottom * size
+                x0, x1 = b["x0"] - pad[0], b["x1"] + pad[2]
 
             def drawer(sh, x0=x0, y0=y0, x1=x1, y1=y1):
                 sh.rect(x0, y0, x1, y1, alpha)
                 if lpx > 0:
                     sh.rect(x0, y0, x1, y0 + lpx, 1.0)
 
-            add((r, top, bottom), x0, y0, x1, y1, 2, drawer, col, z)
+            add((r, top, bottom) + (("v",) if mc.vertical else ()), x0, y0, x1, y1, 2, drawer, col, z)
     elif tool == "enclose":
         px = max(num(d.get("px", 3), size), 1.0)
         pad = num(d.get("pad", 0), size)
@@ -1203,13 +1319,17 @@ def mark_layers(d, name, mc):
             b = mc.block_box()
             ln = max(num(d.get("len", "size*0.5"), size), px * 2)
             x0, y0, x1, y1 = b["x0"] - pad, b["y0"] - pad, b["x1"] + pad, b["y1"] + pad
-            segs = [(x0, y0, x0 + ln, y0 + px), (x0, y0, x0 + px, y0 + ln), (x1 - ln, y1 - px, x1, y1), (x1 - px, y1 - ln, x1, y1)]
+            if mc.vertical:
+                # 縦組みの行頭は版面の右上、行末は左下（読む向きの始めと終わり）：右上の┐と左下の└
+                segs = [(x1 - ln, y0, x1, y0 + px), (x1 - px, y0, x1, y0 + ln), (x0, y1 - px, x0 + ln, y1), (x0, y1 - ln, x0 + px, y1)]
+            else:
+                segs = [(x0, y0, x0 + ln, y0 + px), (x0, y0, x0 + px, y0 + ln), (x1 - ln, y1 - px, x1, y1), (x1 - px, y1 - ln, x1, y1)]
 
             def drawer(sh, segs=segs):
                 for s in segs:
                     sh.rect(s[0], s[1], s[2], s[3], alpha)
 
-            add(("kagi",), x0, y0, x1, y1, 2, drawer, col, "over")
+            add(("kagi",) + (("v",) if mc.vertical else ()), x0, y0, x1, y1, 2, drawer, col, "over")
     else:       # glyph_mark
         shape = d["shape"]
         on = d.get("on", "all")
@@ -1233,9 +1353,13 @@ def mark_layers(d, name, mc):
             em_cy = {}
             for r_ in range(mc.rows):
                 b_ = mc.row_box(r_)
-                if b_:
+                if b_ and not mc.vertical:
                     em_cy[r_] = (b_["em_y0"] + b_["em_y1"]) / 2.0
-            items = [(g["flat"], g["cx"] + 0.28 * size, em_cy[g["row"]] + dy) for g in mc.glyphs if on == "all" or g["flat"] in flats]
+            if mc.vertical:
+                # 縦組み：字の枠の右上に（横組みの「上」が列の右、「右」が列の上にあたる）。x は列の中心から右へ 0.62 字、y は字の中心から上へ 0.28 字
+                items = [(g["flat"], g["cx"] + 0.62 * size, g["cy"] - 0.28 * size) for g in mc.glyphs if on == "all" or g["flat"] in flats]
+            else:
+                items = [(g["flat"], g["cx"] + 0.28 * size, em_cy[g["row"]] + dy) for g in mc.glyphs if on == "all" or g["flat"] in flats]
             if items:
                 x0, x1 = min(i[1] for i in items) - fs, max(i[1] for i in items) + fs
                 y0, y1 = min(i[2] for i in items) - fs, max(i[2] for i in items) + fs
@@ -1341,7 +1465,7 @@ def warp_gsize(base, k):
     return max(int(round(base * k)), 1)
 
 
-def extent(treats, size):
+def extent(treats, size, vertical=False):
     """行の字の大きさ size のとき、加工が字の枠の外へ出す量 (左, 上, 右, 下)（px）。edge は画像に足す量、shadow・mark・warp は字の外に描く量。
     行の幅・高さの見積もりに足す（幅は左右の大きいほうを両側に）。何も掛けない行は (0, 0, 0, 0)"""
     out = [0.0, 0.0, 0.0, 0.0]
@@ -1353,9 +1477,9 @@ def extent(treats, size):
         elif p == "shadow":
             v = shadow_extent(d, size)
         elif p == "mark":
-            v = mark_extent(d, size)
+            v = mark_extent(d, size, vertical)
         elif p == "warp":
-            v = warp_extent(d, size)
+            v = warp_extent(d, size, vertical)
         else:
             v = (0.0, 0.0, 0.0, 0.0)
         out = [max(a, b) for a, b in zip(out, v)]
