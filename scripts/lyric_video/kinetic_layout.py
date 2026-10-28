@@ -392,7 +392,10 @@ def load_design(principle, name):
 
 
 def has_layers(principle, design_name):
-    """この意匠は面・格子・区画などの層を持つか（持つなら、行の境目の小さな空きで面が消えて戻る瞬きを避けるため、前の行を延ばす対象になる）"""
+    """この意匠は面（面・格子・区画などの層、または字に焼いた札）を持つか。持つなら、行の境目の小さな空きで面が消えて戻る瞬きを避けるため、
+    退場を swap にし、前の行を延ばす対象になる。**この問いの答えはここだけ**：プランを作るとき（kinetic._has_layers → apply_direction の退場）も、
+    描画器が前の行を延ばすとき（kinetic._compute_shown）も、この関数を呼ぶ。arrange が実際に返すもの（arrangement_has_face）と一致することは
+    _Cut が組むときに確かめる（食い違う意匠を足したら、止まる）"""
     d = load_design(principle, design_name)
     if principle in ("plate", "cell", "zone", "page"):
         return True
@@ -401,6 +404,11 @@ def has_layers(principle, design_name):
     if principle == "path":
         return d.get("rail") is not None
     return False
+
+
+def arrangement_has_face(arr):
+    """arrange が実際に返したものが面を持つか：層（面・格子・区画）か、字に焼いた札（slot の tag）。has_layers の答えと一致しなければならない"""
+    return bool(arr["layers"]) or any(s.get("tag") for s in arr["slots"])
 
 
 def vertical_box(principle, design_name):

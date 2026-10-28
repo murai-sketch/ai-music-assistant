@@ -26,6 +26,7 @@
    0.49
   ]
  },
+ "fit_window": true,
  "line_px": "size*0.03",
  "over_text": "by_design",
  "judge": "帯が字の下半分に重なる（読み字に被らない規則に触れる）。帯の色が marker と同じ制約"

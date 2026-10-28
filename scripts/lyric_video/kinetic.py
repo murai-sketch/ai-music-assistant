@@ -1242,6 +1242,7 @@ class _Cut:
         new_layout = cut["layout"] in kinetic_layout.PRINCIPLES      # 構図の原理（kinetic_layout）。字の置き場と面を原理が決める
         self.layout_info = None                                      # 構図の原理の行：意匠・面の色・字と面の比・注（look_report）
         self.layers = []                                              # 面・格子・区画（new_layout の行だけ。遅延で作る）
+        self.has_face = False                                         # arrange が実際に面（層か札）を返したか（_has_layers との一致の確認用。判定そのものは _has_layers）
         vt = (vertical or new_layout) and bool(cut.get("vertical_typeset"))   # direction で指定した縦組み（新しい組版。従来の縦組みは vt=False のまま）
         if vt and (cut.get("profile_kids") or cut.get("entrance") == "neon"):
             raise RuntimeError(f"行{cut['index']}: 縦組み（vert）は子ども向けの書体・neon の入りには使えません")
@@ -1260,7 +1261,8 @@ class _Cut:
         emphasis = bool(cut.get("emphasis"))
         neon = cut.get("entrance") == "neon"
         # 字の加工（treat。direction で名指しした行だけ。kinetic_treat）。無い行は何も変わらない
-        self.treats = kinetic_treat.resolve(cut.get("treat")) if cut.get("treat") else []
+        # プランの treat も direction と同じ検査（個数・原理の重複・at・組み合わせ）に通す（kinetic_plan.json を手で直す道があるため）
+        self.treats = kinetic_treat.check_cut(cut, look) if cut.get("treat") else []
         self.t_edge, self.t_shadow, self.t_fill, self.t_mark, self.t_warp = (kinetic_treat.pick(self.treats, pr_) for pr_ in kinetic_treat.PRINCIPLES)
         self.treat_layers = []            # mark の層（字の下 under／字の上 over。kinetic_layout の層の仕組み）
         self.treat_ext = (0.0, 0.0, 0.0, 0.0)     # shadow・mark・warp が字の外へ出す量（左, 上, 右, 下）。縁（edge）は画像に焼くので _bounds に入る
@@ -1580,8 +1582,8 @@ class _Cut:
         self.glyphs = glyphs
         self.count = max(order, 1)
         self.n_rows = len(rows)
-        if look is not None and cut.get("accent_mode") == "glow" and glyphs:
-            self._build_glow(look, font_path, accent)
+        if look is not None and cut.get("accent_mode") == "glow" and glyphs and not new_layout:
+            self._build_glow(look, font_path, accent)       # 構図の原理の行は、行の大きさ（self.size）が決まったあとに作る（下）
         if cut.get("entrance") == "stamp":
             self.overlay = self._stamp_overlay(accent)
         self.under = None
@@ -1640,6 +1642,8 @@ class _Cut:
         if new_layout:
             self.base_angle = -float(arr["angle"])
             self.size = arr["size"]
+            if look is not None and cut.get("accent_mode") == "glow" and self.glyphs:
+                self._build_glow(look, font_path, accent)   # 光の半径は行の大きさで決まる（self.size が arrange の答えになった後でなければ、仮の値で作ってしまう）
 
         # 背景に敷く巨大な文字
         echo_text = max(rows, key=len)
@@ -1727,13 +1731,12 @@ class _Cut:
                 notes.append(f"{r['full']}: 地が単色の行では縁が見えない（背景が絵の行だけで意味がある。要判定）")
         if self.t_mark is not None and self.t_mark["d"].get("tool") == "band":
             d = self.t_mark["d"]
-            spec = d["color_light"] if (light and "color_light" in d) else d.get("color", "text")
-            band = kinetic_treat.color(spec, tp)
+            band, _in_window = kinetic_treat.band_color(d, tp, light)       # 帯の色は配色ごとに窓の中へ（意匠の割合が窓の中ならそのまま）
             txt = kinetic_treat.color(tp["bg"] if d.get("invert_text") else "text", tp)
             info["band"] = (kinetic_treat.contrast(txt, band), kinetic_treat.contrast(band, bgc))
             if d.get("under", True):
-                if info["band"][0] < 4.5 or info["band"][1] < 3.0:
-                    notes.append(f"{self.t_mark['full']}: 帯と字の比 {info['band'][0]:.2f}・帯と地の比 {info['band'][1]:.2f}（窓 4.5 / 3.0 に届かない。要判定。控えは mark/reverse）")
+                if info["band"][0] < kinetic_treat.BAND_MIN_TEXT or info["band"][1] < kinetic_treat.BAND_MIN_BG:
+                    notes.append(f"{self.t_mark['full']}: 帯と字の比 {info['band'][0]:.2f}・帯と地の比 {info['band'][1]:.2f}（窓 {kinetic_treat.BAND_MIN_TEXT} / {kinetic_treat.BAND_MIN_BG} に届かない。要判定。控えは mark/reverse）")
         self.treat_info = info
         if self.t_mark is not None and self.t_mark["name"] != "bouten":
             d = self.t_mark["d"]
@@ -1742,7 +1745,9 @@ class _Cut:
                                for g in self.glyphs], self.n_rows, self.size, tp, self.anchor, lambda sz: sprites.fonts.get(font_path, sz),
                 self._key_flats, self._at_flats)
             mark_d = dict(d)
-            if light and "color_light" in d:
+            if d.get("tool") == "band":
+                mark_d["color"] = "#%02X%02X%02X" % tuple(band)       # 上で解いた帯の色（window の中なら意匠の色と同じ）
+            elif light and "color_light" in d:
                 mark_d["color"] = d["color_light"]
             layers = kinetic_treat.mark_layers(mark_d, self.t_mark["name"], mc)
             for L in layers:
@@ -1795,6 +1800,14 @@ class _Cut:
             self._shadows[k] = im
         return im
 
+    def _treat_shadow_key(self, g):
+        """影の「変形した画」（_Sprites.transformed。プロセスで共有）の鍵：画を決める入力を全部入れる。意匠・字の鍵に加えて、影の色（配色で変わる。
+        字の鍵は本文色と縁の色しか持たず、配色が違っても一致することがある）と、ink（かすれ）の乱数の種になる行番号"""
+        ent = self.t_shadow
+        spec = ent["d"].get("color", "text")
+        col = None if spec is None else tuple(kinetic_treat.color(spec, self.tpal))      # reflection は色を持たない（字の画像から作る。字の鍵が色を持つ）
+        return ("tshadow", ent["full"], g["key"], col, self.cut["index"] if ent["d"].get("ink") else None)
+
     def _draw_treat_shadow(self, frame, tl, dur, sprites, dim):
         """字の影（treat の shadow）：全部の字の影を先に描いてから字本体を上に描く（隣の字に影がかぶらない）。字ごとに焼いた画像を字と同じ変形で1回貼る"""
         cut = self.cut
@@ -1808,7 +1821,7 @@ class _Cut:
                 alpha *= max(self.karaoke_parts(g, tl))
                 if alpha <= 0.02:
                     continue
-            im = sprites.transformed(("tshadow", ent["full"], g["key"]), self._treat_shadow_img(g), scale, self.base_angle + angle + g["angle"],
+            im = sprites.transformed(self._treat_shadow_key(g), self._treat_shadow_img(g), scale, self.base_angle + angle + g["angle"],
                                      alpha, crop_top, crop_right)
             if im is None:
                 continue
@@ -1921,6 +1934,8 @@ class _Cut:
                     alt = ((tkey, alt[0]), kinetic_layout.bake_tag(alt[1], tag["panel"], kinetic_layout.color(tag["fill"], pal), off, size_t, pal, tag["seed"]))
                 cx, cy = ecx, ecy
             gl = {"key": key, "img": img, "cx": cx, "cy": cy, "order": order, "row": sl["row"], "angle": sl.get("angle", 0.0), "mis": []}
+            if look is not None and cut.get("accent_mode") == "glow":
+                gl["glow_src"] = (ch, gsize)       # 光（_build_glow）の元。通常の経路（_Cut.__init__ の字を組むループ）と同じ
             if vt or vflag:
                 gl["ct"] = sl["flat"] + sl["n"] - 1       # karaoke の点灯は、縦中横の2字のうち遅いほうの時刻
             if alt is not None:
@@ -1947,6 +1962,12 @@ class _Cut:
             for g_ in glyphs:
                 g_["angle"] += 2 * alpha
         self.layers = arr["layers"]
+        self.has_face = kinetic_layout.arrangement_has_face(arr)
+        # 「面を持つか」の答えは1か所（kinetic_layout.has_layers）。arrange が実際に返したものと食い違う意匠は、ここで止める
+        if self.has_face != kinetic_layout.has_layers(cut["layout"], design):
+            raise RuntimeError(f"行{cut['index']}: 意匠 {cut['layout']}/{design} は、面を持つかの答えが食い違います"
+                               f"（kinetic_layout.has_layers={kinetic_layout.has_layers(cut['layout'], design)}、arrange が返したもの={self.has_face}）。"
+                               f"has_layers を直してください")
         self.layout_info = {"design": f"{cut['layout']}/{design}", "face": arr["face"], "ratio": arr["ratio"], "ink": ink_role,
                             "notes": list(ctx.notes)}
         arr["anchor"] = (ax, ay)
@@ -1995,10 +2016,12 @@ class _Cut:
         cap = int(cut.get("max_px") or look["max_px"])
         min_px = int(cut.get("min_px") or look["min_px"])
         if self.t_warp is not None:
-            # 変形の後も字の下限を割らない：いちばん小さくなる字（k 倍）が下限になる行の大きさを下限にする
+            # 変形の後も字の下限を割らない：いちばん小さくなる字（k 倍）が読み字の下限（意匠の min_size_px。既定 60px。仕様 §2-5 の検査⑤）に
+            # 届く行の大きさを求め、役の下限（行の大きさにかかる）と比べて大きいほうを下限にする。
+            # 役の下限を k で割って持ち上げない（役の下限は行の大きさに、読み字の下限は小さくなった字に掛かる。既存の emphasis もそうだった）
             ks = [kinetic_treat.warp_params(self.t_warp["d"], f_, ch_, 100)["k"] for f_, ch_ in enumerate("".join(rows))]
             if ks and min(ks) < 1.0:
-                min_px = int(math.ceil(min_px / min(ks)))
+                min_px = max(min_px, int(math.ceil(self.t_warp["d"]["min_size_px"] / min(ks))))
         layout = cut["layout"]
         strict = bool(look.get("strict"))
         SIDE = SIDE_MARGIN
@@ -2114,7 +2137,7 @@ class _Cut:
         文字の塗りは本文色のまま、縁なし。光は文字の後ろに描く（_draw_glow）"""
         spec = look.get("glow")
         if spec is None:
-            raise RuntimeError("accent: glow の行がありますが、テーマに parts.glow がありません")
+            raise RuntimeError(f"行{self.cut['index']}: accent: glow の行がありますが、テーマに parts.glow がありません")
         dil = int(spec["dilate_px"])
         blur = max(self.size * float(spec["blur_ratio"]), 1.0)
         x0, y0, x1, y1 = self._bounds()
@@ -2850,7 +2873,8 @@ class _Cut:
             im = img
             if self.base_angle or a < 0.999:
                 if img.width * img.height <= 700 * 700:
-                    im = self._shared.transformed((tag, cut["index"], k, img.size), img, 1.0, -self.base_angle, a, 0.0, 0.0)
+                    # 鍵は層の身元（L["id"]。構図の面は配色込み、mark の層は色・箱込み）。行番号と順番だけだと、同じ行・同じ番号の別の面（別の意匠・配色）が入れ替わる
+                    im = self._shared.transformed((tag, L["id"], img.size), img, 1.0, -self.base_angle, a, 0.0, 0.0)
                 else:
                     if self.base_angle:
                         im = im.rotate(round(-self.base_angle), resample=Image.BILINEAR, expand=True)
@@ -4325,7 +4349,8 @@ class KineticRenderer:
             # 延ばさないと、前の行が空きのあいだ消え、つなぎの始まりで A として1フレーム戻る（瞬き）
             gap_trans = bool(nx.get("trans")) and 0 < nx["start"] - c["end"] < TRANS_GAP_SEC
             # 面・格子・区画（構図の原理）を持つ行も同じ：小さな空きのあいだ面だけが消えて戻ると、画面の広い面が瞬きになる（退場は apply_direction が swap にしてある）
-            gap_face = bool(self.cuts[j].layers or self.cuts[j + 1].layers) and 0 < nx["start"] - c["end"] < TRANS_GAP_SEC
+            # 「面を持つか」の答えは _has_layers（kinetic_layout.has_layers）の1か所。apply_direction が退場を swap にする条件と同じ関数
+            gap_face = (_has_layers(c) or _has_layers(nx)) and 0 < nx["start"] - c["end"] < TRANS_GAP_SEC
             if c["end"] >= nx["start"] - 1e-6 or gap_trans or gap_face:
                 self.handoff[j + 1] = self.seen_at[j + 1]
                 self.shown_until[j] = self.seen_at[j + 1]
@@ -4705,7 +4730,9 @@ class KineticRenderer:
         to_shown＝True は余韻を含む表示の終わりまで（参考の値。合否に使わない）。
         「止まっている」の判定は、意図した保持の動き（heartbeat・breathe・wave・jitter。glyph_state の hold）と carry の一定の移動を除いた位置を見る。
         treat の warp（字ごとの静止した変形）は字の置き場・大きさ・スプライト・g["angle"] に焼いてあり glyph_state の (dx, dy, scale, angle) に入らないので、
-        「最終位置」は変形後の位置で、warp の行も warp の無い行と同じ値になる（kinetic_treat。全 9 意匠で確かめてある）"""
+        「最終位置」は変形後の位置で、warp の行も warp の無い行と同じ値になる（kinetic_treat。全 9 意匠で確かめてある）。
+        **この等価は「warp は時刻に依らない」という前提に立っている**。時刻で動く warp を足すと誤判定に戻るので、kinetic_treat.warp_static_problems
+        （意匠の JSON の時間の項目・関数の引数・答えの不変を点検。python kinetic_parts.py が走らせる）が足した時点で止める"""
         o, c = self.cuts[j], self.plan[j]
         dur = c["end"] - c["start"]
         thr = (o.unlit - 0.02) if o.karaoke else 0.98
@@ -6261,17 +6288,18 @@ def split_rows_after(rows, break_after, index):
 
 
 def _has_layers(c):
-    """この行は面・格子・区画（構図の原理）を持つか。プランの欄だけで決まる（描画器の _Cut.layers と同じ答え）"""
+    """この行は面・格子・区画・札（構図の原理）を持つか。プランの欄だけで決まる。描画器の前の行を延ばす判定（_compute_shown）も、これを呼ぶ（答えは1か所）"""
     return bool(c.get("layout_design")) and kinetic_layout.has_layers(c["layout"], c["layout_design"])
 
 
-def apply_direction(plan, direction, vdefaults, alignment=None, words=None, use_lcs=False, notes=None):
+def apply_direction(plan, direction, vdefaults, alignment=None, words=None, use_lcs=False, notes=None, theme=None):
     """build_plan の後に、曲の演出（direction）を当てる。
     direction のある曲は、自動割り当て（装飾・質感・保持・退場・背景処理・下敷き・切替・強調・コマ打ち・フラッシュ・
     巨大文字・カメラ・寄りの漸増・強さ3の揺れ）を全カットでいったん切り、指定のある項目だけ当てる。
     指定の無い行の入りは cut（動かない入り）。退場は、次の行まで残る行は swap（退場なし）、空きがある行は fade。
     段3（impacts・karaoke・land・break_after）は、そのキーがある行・曲だけ動く。words は 開始順の単語時刻（whisper）。
-    notes には警告の文を足す（呼び出し側が表示する）。カットの marks には kinetic_plan.md に出す印を足す"""
+    notes には警告の文を足す（呼び出し側が表示する）。カットの marks には kinetic_plan.md に出す印を足す。
+    theme：曲のテーマ（無ければ None）。面を持つ行の小さな空きで退場を swap にするのは、前の行を延ばせる（_compute_shown が働く＝テーマ付き）曲だけ"""
     import look
 
     items = _direction_items(direction, len(plan))
@@ -6514,7 +6542,9 @@ def apply_direction(plan, direction, vdefaults, alignment=None, words=None, use_
         if name is None:
             if nxt is not None:
                 # 面・格子・区画を持つ行は、小さな空き（TRANS_GAP_SEC 未満）でも swap（面が消えて戻る瞬きを避ける。描画器が前の行を延ばす）
-                gap_face = 0 < nxt["start"] - c["end"] < TRANS_GAP_SEC and (_has_layers(c) or _has_layers(nxt))
+                # 前の行を延ばせるのは、テーマ付きの曲だけ（_compute_shown は self._strict ＝ _setup_theme が立てる。テーマの無い direction では働かない）。
+                # 延ばせない曲で swap にすると、面が薄れずに突然消えるだけなので、従来どおり fade にする
+                gap_face = (theme is not None and 0 < nxt["start"] - c["end"] < TRANS_GAP_SEC and (_has_layers(c) or _has_layers(nxt)))
                 name = "swap" if c["end"] >= nxt["start"] - 0.0015 or gap_face else "fade"
             else:
                 # 後ろに字幕に出す行が無い。表示の終わりが曲の長さに届いた行（build_plan の印 until_song_end）は出したまま（swap）、
@@ -6602,9 +6632,21 @@ def arrange_vertical(plan, direction, theme, vdefaults, words=None, use_lcs=Fals
         box = kinetic_layout.vertical_box(c["layout"], c["layout_design"]) if c.get("layout_design") else None     # 構図の原理の縦組み：意匠の枠で組む
         c_height = box["h"] if box else height
         c_top = box["top"] if box and box["top"] is not None else top
-        rows, size = kinetic_vertical.arrange(flat, mid, int(c.get("max_col_chars", kinetic_vertical.DEFAULT_MAX_COL)),
-                                              c_height, cap, min_px, forced=forced,
-                                              usable_w=(box["w"] if box else (theme.get("layout") or {}).get("text_width") if theme is not None else None))   # 縦組みの横幅はテーマの text_width に従う（無ければ従来の 896。T35 U8-b）
+        base_w = box["w"] if box else (theme.get("layout") or {}).get("text_width") if theme is not None else None    # 縦組みの横幅はテーマの text_width に従う（無ければ従来の 896。T35 U8-b）
+        max_col = int(c.get("max_col_chars", kinetic_vertical.DEFAULT_MAX_COL))
+        rows, size = kinetic_vertical.arrange(flat, mid, max_col, c_height, cap, min_px, forced=forced, usable_w=base_w)
+        if c.get("treat"):
+            # 字の加工（treat。縦組みで書けるのは edge・fill・shadow）が列の外へ出す分を、使える幅・高さから引いて大きさを決める。
+            # 外へ出す量は大きさで決まるので、大きさが落ち着くまで繰り返す（量は大きさの増加関数。1つ前の大きさで引くので、足りなくなる側には間違えない）
+            treats_ = [kinetic_treat.resolve([e])[0] for e in c["treat"]]
+            w_all = float(base_w if base_w is not None else kinetic_vertical.USABLE_W)
+            for _ in range(8):
+                el, et, er, eb = kinetic_treat.extent(treats_, size)
+                rows2, size2 = kinetic_vertical.arrange(flat, mid, max_col, max(c_height - et - eb, 1.0), cap, min_px, forced=forced,
+                                                        usable_w=max(w_all - 2 * max(el, er), 1.0))
+                if size2 >= size:
+                    break
+                rows, size = rows2, size2
         if notes is not None and not word_of and len(rows) > 1:
             # 単語の時刻が照合できない行は、字種の変わり目で切る（助詞が段の頭に来ることがある）。黙らず知らせる
             heads = [r[0] for r in rows[1:] if r[0] in kinetic_vertical.PARTICLES]
@@ -6899,7 +6941,7 @@ def prepare_plan(cache_dir, alignment, sections, beats, style, *, meta=None, bac
         if direction is not None:
             stage_notes = []
             apply_direction(plan, direction, vdefaults, alignment=alignment, words=words, use_lcs=use_lcs,
-                            notes=stage_notes)
+                            notes=stage_notes, theme=theme)
             if not quiet:
                 for note in stage_notes:
                     print(f"      [警告] {note}")

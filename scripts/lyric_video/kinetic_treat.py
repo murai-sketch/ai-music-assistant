@@ -66,10 +66,17 @@ _SCHEMA = {
     "shadow": {"mode", "steps", "dx", "dy", "step_px", "step_min", "blur", "color", "alpha", "fade", "ink", "gap"},
     "fill": {"mode", "amount", "pitch", "duty", "deg", "lo", "hi", "width", "at", "split_at", "colors", "period"},
     "mark": {"tool", "sides", "px", "color", "pad", "len", "top", "bottom", "alpha", "under", "shape", "r", "dy", "on", "invert", "invert_text",
-             "size_k", "at", "line_px", "over_text", "karaoke_only", "color_light"},
+             "size_k", "at", "line_px", "over_text", "karaoke_only", "color_light", "fit_window"},
     "warp": {"per", "shear", "sx", "sy", "size_k", "deg", "dy", "amp", "period", "at", "dx", "gap"},
 }
 _LINE_KEYS = {"px", "color", "dx", "dy", "dash", "inset"}
+# warp は「焼いてあり時刻に依らない」変形（kinetic._read_run が最終位置を glyph_state だけで見る前提。統括の決4 の満たし方）。
+# 時刻に関わる名前の項目・引数を持たせない（意匠の JSON は validate_design が、関数の引数は warp_static_problems が確かめる）。
+# period・amp は「字の数」「大きさの比」で、時間ではない
+WARP_TIME_KEYS = {"t", "time", "sec", "seconds", "ms", "speed", "hz", "freq", "frequency", "phase", "fps", "frame", "frames", "dur", "duration",
+                  "delay", "ease", "loop", "tl", "animate", "anim", "wiggle_hz"}
+WARP_STATIC_PARAMS = {"warp_params": ("d", "flat", "ch", "size"), "warp_extent": ("d", "size"), "warp_gsize": ("base", "k")}
+WARP_TIME_PARAMS = {"tl", "time", "sec", "seconds", "frame", "fps", "phase", "now", "dur", "duration"}
 
 _SIZE_EXPR = re.compile(r"^(-?)size\*(-?[0-9]*\.?[0-9]+)$")
 
@@ -264,6 +271,11 @@ def _check_mark(where, d):
         for k in ("top", "bottom"):
             if k not in d:
                 _fail(where, f"band には {k} が要ります")
+        if "fit_window" in d:
+            if not isinstance(d["fit_window"], bool):
+                _fail(where, "fit_window は true / false で書いてください")
+            if d["fit_window"] and not all(isinstance(d.get(ck), dict) for ck in ("color",) + (("color_light",) if "color_light" in d else ())):
+                _fail(where, "fit_window: true の帯の color（と color_light）は {\"mix\": [色, 色, 0〜1]} で書いてください（混色の割合を配色ごとに解く）")
         if "under" in d and not isinstance(d["under"], bool):
             _fail(where, "under は true / false で書いてください")
     elif tool == "enclose":
@@ -307,6 +319,11 @@ def validate_design(principle, d, name=None):
     for k in ("label", "note"):
         if not isinstance(d.get(k), str) or not d[k]:
             _fail(where, f"{k} は空でない文字列で書いてください")
+    if principle == "warp":
+        timed = sorted(set(d) & WARP_TIME_KEYS)
+        if timed:
+            _fail(where, f"時刻で動く項目 '{timed[0]}' は warp に書けません。warp は字の置き場・大きさ・スプライトに焼いた静止した変形で、"
+                         f"kinetic._read_run（読める時間の走査）は「焼いてある＝時刻に依らない」を前提にしています。動く変形は glyph_state（入り・保持）の側で作ってください")
     allowed = _COMMON | _SCHEMA[principle]
     bad = set(d) - allowed
     if bad:
@@ -382,9 +399,39 @@ def load_design(principle, name):
     return d
 
 
+def warp_static_problems():
+    """warp が「時刻に依らない」ままであることの点検（食い違いの文の一覧。空なら一致）。
+    時刻で動く warp（たとえば光沢を動かす変形）を足すと、kinetic._read_run が「字が止まっていない」と誤判定する（warp を含む行が読める時間ゼロに見える）。
+    足した瞬間に気づくための点検：①変形を決める関数の引数が時刻を持たない（署名を固定）②warp_sprite の引数に時刻の名前が無い
+    ③全部の warp の意匠で、warp_params が呼び出しの間（時間をおいて）同じ答えを返す（隠れた時刻・乱数に依らない）"""
+    import inspect
+    import time
+
+    bad = []
+    for fn, params in WARP_STATIC_PARAMS.items():
+        got = tuple(inspect.signature(globals()[fn]).parameters)
+        if got != params:
+            bad.append(f"kinetic_treat.{fn} の引数が {got} です（{params} のはず）。時刻の引数を足すと、warp が時刻に依って動き、kinetic._read_run が誤判定します"
+                       f"（_read_run は変形が焼いてあることを前提にしている。時刻で動く変形は glyph_state の側へ）")
+    hit = sorted(set(inspect.signature(warp_sprite).parameters) & WARP_TIME_PARAMS)
+    if hit:
+        bad.append(f"kinetic_treat.warp_sprite の引数 {hit} は時刻に見えます。warp は時刻に依らない変形です（kinetic._read_run の前提）")
+    for n in design_names("warp"):
+        try:
+            d = load_design("warp", n)
+        except DesignError:
+            continue        # 読めない意匠は下の catalog_problems の本体が報告する
+        first = [warp_params(d, f, ch, 104) for f, ch in enumerate("あ漢ア字Aい")]
+        time.sleep(0.01)
+        again = [warp_params(d, f, ch, 104) for f, ch in enumerate("あ漢ア字Aい")]
+        if first != again:
+            bad.append(f"warp/{n}: warp_params が呼び出しのたびに違う答えを返します（時刻・乱数に依る？）。warp は時刻に依らない変形です（kinetic._read_run の前提）")
+    return bad
+
+
 def catalog_problems():
     """全部の意匠の JSON を読んで検査する。食い違いの文の一覧（空なら一致）"""
-    bad = []
+    bad = warp_static_problems()
     for p in PRINCIPLES:
         if not design_names(p):
             bad.append(f"treats/{p}: 意匠が1つもありません")
@@ -403,7 +450,7 @@ def catalog_problems():
 # ---------------------------------------------------------------------------
 # direction の行の項目 treat
 
-def normalize_entries(value, where):
+def normalize_entries(value, where, src="direction"):
     """行の項目 treat（名前の配列。位置を指す意匠だけ {"name": …, "at": 位置}）を [{"name": "edge/double", "at"?: …}] にそろえる。
     書き間違いは LookError で止める（黙って既定値に戻さない）"""
     from look import LookError
@@ -411,7 +458,7 @@ def normalize_entries(value, where):
     if isinstance(value, (str, dict)):
         value = [value]
     if not isinstance(value, list) or not value:
-        raise LookError(f"direction: {where} の treat は、名前（原理/意匠）の配列で書いてください（例：[\"edge/double\", \"mark/underline\"]）")
+        raise LookError(f"{src}: {where} の treat は、名前（原理/意匠）の配列で書いてください（例：[\"edge/double\", \"mark/underline\"]）")
     out = []
     for e in value:
         at = None
@@ -420,30 +467,30 @@ def normalize_entries(value, where):
         elif isinstance(e, dict) and "name" in e and set(e) <= {"name", "at"}:
             name, at = e["name"], e.get("at")
         else:
-            raise LookError(f"direction: {where} の treat の要素は、名前の文字列か {{\"name\": …, \"at\": …}} で書いてください")
+            raise LookError(f"{src}: {where} の treat の要素は、名前の文字列か {{\"name\": …, \"at\": …}} で書いてください")
         try:
             p, n = split_name(name)
             d = load_design(p, n)
         except DesignError as ex:
-            raise LookError(f"direction: {where} の treat: {ex}")
+            raise LookError(f"{src}: {where} の treat: {ex}")
         if d["scope"] == "at":
             if at is None:
-                raise LookError(f"direction: {where} の treat '{name}' は字を指す意匠です。{{\"name\": \"{name}\", \"at\": 位置（1始まり）か \"key\"}} で書いてください")
+                raise LookError(f"{src}: {where} の treat '{name}' は字を指す意匠です。{{\"name\": \"{name}\", \"at\": 位置（1始まり）か \"key\"}} で書いてください")
             if at != "key" and (isinstance(at, bool) or not isinstance(at, int) or at < 1):
-                raise LookError(f"direction: {where} の treat '{name}' の at は 1 以上の整数か \"key\" で書いてください")
+                raise LookError(f"{src}: {where} の treat '{name}' の at は 1 以上の整数か \"key\" で書いてください")
         elif at is not None:
-            raise LookError(f"direction: {where} の treat '{name}' に at は書けません（字を指す意匠は {', '.join(n_ for n_ in all_names() if load_design(*split_name(n_))['scope'] == 'at')}）")
+            raise LookError(f"{src}: {where} の treat '{name}' に at は書けません（字を指す意匠は {', '.join(n_ for n_ in all_names() if load_design(*split_name(n_))['scope'] == 'at')}）")
         ent = {"name": name}
         if at is not None:
             ent["at"] = at
         out.append(ent)
     if len(out) > MAX_TREATS:
-        raise LookError(f"direction: {where} の treat は {MAX_TREATS} つまでです（書いたのは {len(out)} つ。読めなくなる）")
+        raise LookError(f"{src}: {where} の treat は {MAX_TREATS} つまでです（書いたのは {len(out)} つ。読めなくなる）")
     seen = {}
     for ent in out:
         p = ent["name"].split("/", 1)[0]
         if p in seen:
-            raise LookError(f"direction: {where} の treat に同じ原理 {p} が2つあります（{seen[p]} と {ent['name']}）。1つの行に掛けるのは原理ごとに1つです")
+            raise LookError(f"{src}: {where} の treat に同じ原理 {p} が2つあります（{seen[p]} と {ent['name']}）。1つの行に掛けるのは原理ごとに1つです")
         seen[p] = ent["name"]
     return out
 
@@ -464,49 +511,68 @@ def pick(resolved, principle):
     return None
 
 
-def check_line(n, item, theme):
-    """行 n の項目 treat と、同じ行の他の項目の組み合わせの検査（止める）。item は正規化済みの行の項目"""
+def check_line(n, item, theme, src="direction"):
+    """行 n の項目 treat と、同じ行の他の項目の組み合わせの検査（止める）。item は正規化済みの行の項目。
+    direction の検査（look.validate_direction）とプランの行（check_cut。_Cut が組むとき）の**両方がこの1つを呼ぶ**
+    （kinetic_plan.json を手で直す道でも、同じ検査を通す）。src は文の頭に付ける出どころ（direction／プラン）"""
     from look import LookError
 
     ents = item["treat"]
     res = resolve(ents)
     if theme is None:
-        raise LookError(f"direction: 行{n} の treat はテーマを使う曲でだけ使えます（配色の bg・text・sub から色を決め、字の大きさと下限 60px の検査を同じ経路で行う）")
+        raise LookError(f"{src}: 行{n} の treat はテーマを使う曲でだけ使えます（配色の bg・text・sub から色を決め、字の大きさと下限 60px の検査を同じ経路で行う）")
     layout = item.get("layout")
     ent = item.get("entrance", "cut")
     fill, edge, mark, warp = pick(res, "fill"), pick(res, "edge"), pick(res, "mark"), pick(res, "warp")
     if layout in kinetic_layout.PRINCIPLES:
-        raise LookError(f"direction: 行{n} の treat は構図の原理（layout: {layout}）の行には掛けません（面・札・区画と字の加工が重なる。この組み合わせは未対応）")
+        raise LookError(f"{src}: 行{n} の treat は構図の原理（layout: {layout}）の行には掛けません（面・札・区画と字の加工が重なる。この組み合わせは未対応）")
     vertical = layout == "vertical"
     for r in res:
         if vertical and r["d"]["vertical"] in ("none", "swap", "rotate"):
-            raise LookError(f"direction: 行{n} の treat '{r['full']}' は縦組みの行（layout: vertical）には掛けません（縦組みでの扱い {r['d']['vertical']} は未実装）")
+            raise LookError(f"{src}: 行{n} の treat '{r['full']}' は縦組みの行（layout: vertical）には掛けません（縦組みでの扱い {r['d']['vertical']} は未実装）")
     if mark is not None and layout not in (None, "center", "left", "right", "diagonal"):
-        raise LookError(f"direction: 行{n} の treat '{mark['full']}' は layout: center・left・right・diagonal の行だけに掛けます（書いたのは {layout}。字が道や弧に沿う行では行の矩形が定まらない）")
+        raise LookError(f"{src}: 行{n} の treat '{mark['full']}' は layout: center・left・right・diagonal の行だけに掛けます（書いたのは {layout}。字が道や弧に沿う行では行の矩形が定まらない）")
     if warp is not None and layout not in (None, "center", "left", "right", "diagonal"):
-        raise LookError(f"direction: 行{n} の treat '{warp['full']}' は layout: center・left・right・diagonal の行だけに掛けます（書いたのは {layout}）")
+        raise LookError(f"{src}: 行{n} の treat '{warp['full']}' は layout: center・left・right・diagonal の行だけに掛けます（書いたのは {layout}）")
     if fill is not None:
         if ent == "karaoke":
-            raise LookError(f"direction: 行{n} の treat '{fill['full']}'（字の面の塗り）は karaoke の行には掛けません（未点灯の濃さの基準が崩れる）")
+            raise LookError(f"{src}: 行{n} の treat '{fill['full']}'（字の面の塗り）は karaoke の行には掛けません（未点灯の濃さの基準が崩れる）")
         if item.get("ink") is not None:
-            raise LookError(f"direction: 行{n} の treat '{fill['full']}' と ink（読み字の質感）は一緒に書けません（どちらも字の面を置き換える。fill/kasure・fill/dots が ink の別名です）")
+            raise LookError(f"{src}: 行{n} の treat '{fill['full']}' と ink（読み字の質感）は一緒に書けません（どちらも字の面を置き換える。fill/kasure・fill/dots が ink の別名です）")
         if edge is not None and edge["d"].get("core") == "bg":
-            raise LookError(f"direction: 行{n} の treat '{edge['full']}'（面が地の色の縁）と '{fill['full']}'（面の塗り）は組めません（面が無いので塗る所が無い）")
+            raise LookError(f"{src}: 行{n} の treat '{edge['full']}'（面が地の色の縁）と '{fill['full']}'（面の塗り）は組めません（面が無いので塗る所が無い）")
     if mark is not None:
         if ent in ("stamp", "scatter", "neon"):
-            raise LookError(f"direction: 行{n} の treat '{mark['full']}' は入り {ent} と一緒に使えません（判子の枠・字の乱れ・光が線や面と重なる）")
+            raise LookError(f"{src}: 行{n} の treat '{mark['full']}' は入り {ent} と一緒に使えません（判子の枠・字の乱れ・光が線や面と重なる）")
         if item.get("hold") == "carry" and mark["d"].get("tool") != "glyph_mark":
-            raise LookError(f"direction: 行{n} の treat '{mark['full']}' は hold: carry と一緒に使えません（字だけが動いて、線や面が付いて行かない）")
+            raise LookError(f"{src}: 行{n} の treat '{mark['full']}' は hold: carry と一緒に使えません（字だけが動いて、線や面が付いて行かない）")
         if mark["name"] == "bouten":
             if ent != "karaoke":
-                raise LookError(f"direction: 行{n} の treat 'mark/bouten' は entrance: karaoke の行だけに書けます（傍点は点灯に連れて灯る）")
+                raise LookError(f"{src}: 行{n} の treat 'mark/bouten' は entrance: karaoke の行だけに書けます（傍点は点灯に連れて灯る）")
             if item.get("bouten"):
-                raise LookError(f"direction: 行{n} の bouten と treat 'mark/bouten' は同じものです（片方だけ書く）")
+                raise LookError(f"{src}: 行{n} の bouten と treat 'mark/bouten' は同じものです（片方だけ書く）")
     if warp is not None and ent in ("stamp", "scatter"):
-        raise LookError(f"direction: 行{n} の treat '{warp['full']}' は入り {ent} と一緒に使えません（判子の枠・並びの乱しが字の位置と重なる）")
+        raise LookError(f"{src}: 行{n} の treat '{warp['full']}' は入り {ent} と一緒に使えません（判子の枠・並びの乱しが字の位置と重なる）")
     if warp is not None and warp["name"] == "cut_shift" and ent in ("mask",):
-        raise LookError(f"direction: 行{n} の treat 'warp/cut_shift' は入り mask と一緒に使えません（切り抜きの位置が割れ目とずれる）")
+        raise LookError(f"{src}: 行{n} の treat 'warp/cut_shift' は入り mask と一緒に使えません（切り抜きの位置が割れ目とずれる）")
     return res
+
+
+def item_from_cut(cut, ents):
+    """プランの行 → check_line が読む「行の項目」。プランの欄の名前は direction の項目と一部違う（ink→read_ink）"""
+    return {"treat": ents, "layout": cut.get("layout"), "entrance": cut.get("entrance", "cut"), "ink": cut.get("read_ink"),
+            "hold": cut.get("hold"), "bouten": cut.get("bouten")}
+
+
+def check_cut(cut, theme):
+    """プランに書いてある treat を、direction と同じ検査（個数・原理の重複・at・組み合わせ）に通して、解決した一覧を返す。
+    kinetic_plan.json を手で直す運用があるので、direction を通っていない treat もここで止める。theme＝テーマ付きの道なら何か（None でなければよい）"""
+    from look import LookError
+
+    ents = normalize_entries(cut["treat"], f"行{cut['index']}", src="プラン")
+    if ents != cut["treat"]:
+        raise LookError(f"プラン: 行{cut['index']} の treat は [{{\"name\": \"原理/意匠\"}}, …] の形（direction の検査を通した形）で書いてください（書いてあるのは {cut['treat']!r}）")
+    return check_line(cut["index"], item_from_cut(cut, ents), theme, src="プラン")
 
 
 # ---------------------------------------------------------------------------
@@ -539,6 +605,40 @@ def color(spec, pal):
 
 def contrast(a, b):
     return kinetic_layout.contrast(a, b)
+
+
+BAND_MIN_TEXT = 4.5       # 帯の色の窓：字と帯の比の下限
+BAND_MIN_BG = 3.0         # 帯の色の窓：帯と地の比の下限
+
+
+def band_color(d, pal, light):
+    """帯（mark の band）の色 (r, g, b)。意匠に書いた混色の割合（color／地が明るい配色は color_light）が窓
+    （字と帯 BAND_MIN_TEXT 以上・帯と地 BAND_MIN_BG 以上）の中なら、それをそのまま使う（今までの見た目を変えない）。
+    窓の外で、fit_window: true の意匠は、**配色ごとに**窓の中で余裕がいちばん大きい割合に替える（固定の割合だと、窓のある配色でも外すことがある）。
+    窓がそもそも無い配色（文字と地の比が小さい）は、書いた割合のまま（要判定。窓の説明は呼ぶ側が出す）。
+    戻り値は (色, 窓の中か)"""
+    spec = d["color_light"] if (light and "color_light" in d) else d.get("color", "text")
+    base = color(spec, pal)
+    txt = color(pal["bg"] if d.get("invert_text") else "text", pal)
+    bg = color("bg", pal)
+
+    def margin(c):
+        return min(contrast(txt, c) / BAND_MIN_TEXT, contrast(c, bg) / BAND_MIN_BG)
+
+    if margin(base) >= 1.0 or not (d.get("fit_window") and isinstance(spec, dict)):
+        return tuple(base), margin(base) >= 1.0
+    a, b, _k0 = spec["mix"]
+    ca, cb = color(a, pal), color(b, pal)
+    best, best_m = None, 0.0
+    for i in range(0, 1001):
+        k = i / 1000.0
+        c = tuple(int(round(ca[j] + (cb[j] - ca[j]) * k)) for j in range(3))
+        m = margin(c)
+        if m >= 1.0 and m > best_m:
+            best, best_m = c, m
+    if best is None:
+        return tuple(base), False
+    return best, True
 
 
 def is_light(rgb):
@@ -945,8 +1045,11 @@ class _Sheet:
         a, b = self.P(cx - r, cy - r), self.P(cx + r, cy + r)
         self.d.ellipse([a[0], a[1], b[0], b[1]], fill=self.rgb + (int(round(255 * alpha)),))
 
-    def text(self, x, y, s, font, alpha):
+    def text(self, x, y, s, font_for, size_px, alpha):
+        """字を描く。size_px は仕上がりの px（rect・ring・disc の座標と同じ単位）。font_for(px) は書体を引く関数。
+        超サンプリングの倍率 SS を掛けるのはここだけ（呼ぶ側は仕上がりの大きさだけを渡す）"""
         p = self.P(x, y)
+        font = font_for(max(int(round(size_px * SS)), 1))
         self.d.text(p, s, font=font, fill=self.rgb + (int(round(255 * alpha)),), anchor="mm")
 
     def done(self):
@@ -965,41 +1068,43 @@ def _pad4(pad, size):
     return [p, p, p, p]
 
 
+_MODEL_PAL = {"text": "#FFFFFF", "bg": "#000000", "accent": "#FF0000", "stroke": "#000000", "sub": "#808080"}
+_EXTENT_CACHE = {}
+
+
+def _no_font(_px):
+    raise RuntimeError("mark_extent は書体を引きません（層の箱だけを使う）")
+
+
 def mark_extent(d, size):
-    """mark が字の外へ出る量 (左, 上, 右, 下)。行の幅・高さの見積もりに足す。字の枠（size 四方）の外へ出る分"""
+    """mark が字の外へ出る量 (左, 上, 右, 下)。行の幅・高さの見積もりに足す。字の枠（size 四方）の外へ出る分。
+    **層を置く関数（mark_layers）と同じ幾何から出す**（見積もりと実際を別計算にしない）：size 四方の字1つの行を模型にして
+    mark_layers を呼び、層の箱が字の枠からはみ出す量を取る。層の画像は作らない（build は呼ばない）。
+    画面の幅いっぱいの罫（len: full）は、左右の量に数えない（行の幅の見積もりに画面の幅を足さない）"""
     if "extra_px" in d:
         return tuple(num(v, size) for v in d["extra_px"])
-    tool = d["tool"]
-    px = num(d.get("px", 0), size) if "px" in d else 0.0
-    if tool == "rule":
-        sides = d["sides"]
-        pad = _pad4(d.get("pad", 0), size)
-        if len(sides) >= 2 and "left" not in sides and "right" not in sides:      # 天地の罫
-            return (0.0, pad[1] + px if "top" in sides else 0.0, 0.0, pad[3] + px if "bottom" in sides else 0.0)
-        if "left" in sides or "right" in sides:                                    # 箱
-            return (pad[0] + px, pad[1] + px, pad[2] + px, pad[3] + px)
-        if "mid" in sides:
-            return (0.0, 0.0, 0.0, 0.0)
-        return (0.0, 0.0, 0.0, pad[3] + px) if "bottom" in sides else (0.0, pad[1] + px, 0.0, 0.0)
-    if tool == "band":
-        pad = _pad4(d.get("pad", 0), size)
-        top, bottom = float(d["top"]), float(d["bottom"])
-        return (pad[0], max(0.0, -top) * size, pad[2], max(0.0, bottom - 1.0) * size)
-    if tool == "enclose":
-        pad = num(d.get("pad", 0), size)
-        if d["shape"] == "ellipse":
-            e = pad + px / 2.0
-            return (e, e, e, e)
-        e = pad + px
-        return (e, e, e, e)
-    r = num(d.get("r", 0), size) if "r" in d else 0.0
-    if d["shape"] == "disc":
-        e = max(0.0, r - size / 2.0)
-        return (e, e, e, e)
-    if d["shape"] == "num":
-        e = max(0.0, abs(num(d.get("dy", 0), size)) + float(d.get("size_k", 0.2)) * size / 2.0 - size / 2.0)
-        return (e, e, e, e)
-    return (0.0, 0.0, 0.0, 0.0)
+    if d["tool"] == "glyph_mark" and d["shape"] == "dot":
+        return (0.0, 0.0, 0.0, 0.0)          # 傍点は層ではなく描画器が描く（既存の傍点と同じ扱い）
+    ck = (json.dumps(d, sort_keys=True), round(float(size), 3))
+    hit = _EXTENT_CACHE.get(ck)
+    if hit is not None:
+        return hit
+    size = float(size)
+    h = size / 2.0
+    mc = MarkCtx(0, [{"flat": 0, "ch": "あ", "cx": 0.0, "cy": 0.0, "w": size, "h": size, "row": 0}], 1, size, _MODEL_PAL, (0.0, 0.0), _no_font,
+                 {0}, {0})
+    out = [0.0, 0.0, 0.0, 0.0]
+    for L in mark_layers(d, "extent", mc):
+        if not L.get("full"):
+            out[0] = max(out[0], -h - L["x0"])
+            out[2] = max(out[2], L["x1"] - h)
+        out[1] = max(out[1], -h - L["y0"])
+        out[3] = max(out[3], L["y1"] - h)
+    res = tuple(max(0.0, v) for v in out)
+    if len(_EXTENT_CACHE) > 2000:
+        _EXTENT_CACHE.clear()
+    _EXTENT_CACHE[ck] = res
+    return res
 
 
 def mark_layers(d, name, mc):
@@ -1011,7 +1116,7 @@ def mark_layers(d, name, mc):
     alpha = float(d.get("alpha", 1.0))
     layers = []
 
-    def add(key, x0, y0, x1, y1, m, drawer, rgb, z):
+    def add(key, x0, y0, x1, y1, m, drawer, rgb, z, full=False):
         sig = _digest(mc.cut_index, name, key, round(x0, 1), round(y0, 1), round(x1, 1), round(y1, 1), tuple(rgb), alpha)
 
         def build():
@@ -1019,7 +1124,7 @@ def mark_layers(d, name, mc):
             drawer(sh)
             return sh.done()
 
-        layers.append({"id": f"treat:{sig}", "build": build, "x0": float(x0), "y0": float(y0), "x1": float(x1), "y1": float(y1), "z": z})
+        layers.append({"id": f"treat:{sig}", "build": build, "x0": float(x0), "y0": float(y0), "x1": float(x1), "y1": float(y1), "z": z, "full": full})
 
     if tool == "rule":
         sides = d["sides"]
@@ -1057,7 +1162,7 @@ def mark_layers(d, name, mc):
                 for s in segs:
                     sh.rect(s[0], s[1], s[2], s[3], alpha)
 
-            add((bi, tuple(sides)), lx0, ly0, lx1, ly1, 2, drawer, col, "over")
+            add((bi, tuple(sides)), lx0, ly0, lx1, ly1, 2, drawer, col, "over", full=full)
     elif tool == "band":
         pad = _pad4(d.get("pad", 0), size)
         top, bottom = float(d["top"]), float(d["bottom"])
@@ -1121,16 +1226,21 @@ def mark_layers(d, name, mc):
                 add(("disc", flat), cx - r, cy - r, cx + r, cy + r, 2, drawer, col, "under")
         elif shape == "num":
             fs = max(int(round(float(d.get("size_k", 0.22)) * size)), 8)
-            f = mc.font(fs)
             dy = num(d.get("dy", "size*-0.70"), size) if "dy" in d else -0.7 * size
-            items = [(g["flat"], g["cx"] + 0.28 * size, g["cy"] + dy) for g in mc.glyphs if on == "all" or g["flat"] in flats]
+            # 数字の y は字の枠（em）の中心を基準にする（字のインクの中心だと、字ごとに上下へばらつく）
+            em_cy = {}
+            for r_ in range(mc.rows):
+                b_ = mc.row_box(r_)
+                if b_:
+                    em_cy[r_] = (b_["em_y0"] + b_["em_y1"]) / 2.0
+            items = [(g["flat"], g["cx"] + 0.28 * size, em_cy[g["row"]] + dy) for g in mc.glyphs if on == "all" or g["flat"] in flats]
             if items:
                 x0, x1 = min(i[1] for i in items) - fs, max(i[1] for i in items) + fs
                 y0, y1 = min(i[2] for i in items) - fs, max(i[2] for i in items) + fs
 
                 def drawer(sh, items=items):
                     for flat, x, y in items:
-                        sh.text(x, y, str(flat + 1), f, alpha)
+                        sh.text(x, y, str(flat + 1), mc.font, fs, alpha)
 
                 add(("num", len(items)), x0, y0, x1, y1, 2, drawer, col, "over")
     return layers
