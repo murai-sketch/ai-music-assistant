@@ -1,4 +1,5 @@
 ---
+type: "song" # Open Knowledge Format の必須フィールド
 title: ""
 artist: ""
 release_date: YYYY-MM-DD
@@ -19,9 +20,9 @@ tags: [music/song]
 
 ## 配信・外部リンク
 
-- Spotify: [[spotify_url]]
-- YouTube: [[youtube_url]]
-- Apple Music: [[apple_music_url]]
+- Spotify:
+- YouTube:
+- Apple Music:
 
 ## 歌詞 & 楽曲構成
 

@@ -1,5 +1,5 @@
 # --- 制作物（楽曲・アイデア・リファレンス・過去案）はGit管理外 ---
-# このVaultの「枠組み」（04_Templates/, scripts/, ドキュメント類）のみMITでバージョン管理する。
+# このリポジトリの「枠組み」（04_Templates/, scripts/, ドキュメント類）のみMITでバージョン管理する。
 # 歌詞・作品本体はアーティスト個人の情報に準じるため、Gitにコミットしない。
 /01_Songs/*
 /02_Seeds/*
@@ -28,9 +28,6 @@ _work/
 Backup/
 Bounced Files/
 *.asd
-
-# --- Obsidian個人設定（プラグイン設定ごと追跡しない）---
-.obsidian/
 
 # --- Python ---
 __pycache__/

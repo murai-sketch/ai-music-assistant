@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 import_songs.py
-Obsidian & AI Music Lab Starter Kit - 既存楽曲の一括取り込みスクリプト
+AI Music Assistant - 既存楽曲の一括取り込みスクリプト
 
 機能1: CSV一括取り込み
     CSVファイル（曲名, リリース日, BPM, Key, SpotifyURL等）を読み込み、
@@ -54,9 +54,9 @@ except ImportError:
     HAS_REQUESTS = False
 
 SCRIPT_DIR = Path(__file__).resolve().parent
-VAULT_ROOT = SCRIPT_DIR.parent
-SONGS_DIR = VAULT_ROOT / "01_Songs"
-TEMPLATE_PATH = VAULT_ROOT / "04_Templates" / "Song_Template.md"
+REPO_ROOT = SCRIPT_DIR.parent
+SONGS_DIR = REPO_ROOT / "01_Songs"
+TEMPLATE_PATH = REPO_ROOT / "04_Templates" / "Song_Template.md"
 
 
 def sanitize_filename(name: str) -> str:
@@ -96,6 +96,7 @@ def build_song_markdown(data: dict) -> str:
     cover_line = f"\n![cover]({cover_art})\n" if cover_art else ""
 
     return f"""---
+type: "song" # Open Knowledge Format の必須フィールド
 title: "{title}"
 artist: "{artist}"
 release_date: {release_date or "YYYY-MM-DD"}
@@ -204,7 +205,7 @@ def import_from_csv(csv_path: str) -> None:
             if not data["title"]:
                 continue
             out_path = write_song_note(data)
-            print(f"  作成: {out_path.relative_to(VAULT_ROOT)}")
+            print(f"  作成: {out_path.relative_to(REPO_ROOT)}")
             count += 1
 
     print(f"\n[DONE] {count}件のノートを 01_Songs/ に生成しました。")
@@ -216,7 +217,7 @@ def import_from_csv(csv_path: str) -> None:
 
 def fetch_html(url: str) -> str:
     """requestsがあればそれを、なければurllibで取得する"""
-    headers = {"User-Agent": "Mozilla/5.0 (compatible; ObsidianMusicLab/0.1)"}
+    headers = {"User-Agent": "Mozilla/5.0 (compatible; AIMusicAssistant/0.2)"}
     if HAS_REQUESTS:
         resp = requests.get(url, headers=headers, timeout=10)
         resp.raise_for_status()
@@ -267,7 +268,7 @@ def import_from_url(url: str) -> None:
     }
 
     out_path = write_song_note(data)
-    print(f"\n[DONE] 作成: {out_path.relative_to(VAULT_ROOT)}")
+    print(f"\n[DONE] 作成: {out_path.relative_to(REPO_ROOT)}")
     print("       フロントマターとメタデータは自動取得のため、内容を必ず確認・補完してください。")
 
 
@@ -283,7 +284,7 @@ def import_from_title(title: str, artist: str = "") -> None:
         "release_date": str(date.today()),
     }
     out_path = write_song_note(data)
-    print(f"[DONE] 作成: {out_path.relative_to(VAULT_ROOT)}")
+    print(f"[DONE] 作成: {out_path.relative_to(REPO_ROOT)}")
 
 
 def print_usage():

@@ -32,8 +32,8 @@ import sys
 from pathlib import Path
 
 SCRIPT_DIR = Path(__file__).resolve().parent
-VAULT_ROOT = SCRIPT_DIR.parent
-SONGS_DIR = VAULT_ROOT / "01_Songs"
+REPO_ROOT = SCRIPT_DIR.parent
+SONGS_DIR = REPO_ROOT / "01_Songs"
 WORKSHEET_PATH = SONGS_DIR / "_worksheet.txt"
 
 SEP = "=" * 40

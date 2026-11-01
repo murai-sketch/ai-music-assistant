@@ -1,14 +1,16 @@
-# Obsidian & AI Music Lab Starter Kit (v0.1.0)
+# AI Music Assistant (v0.2.0)
 
 ## 概要
 
-過去の作品をアーカイブし、AI（**Suno AI** / **Claude** / **Gemini**）と共作するための、オープンソースの Obsidian Vault 環境です。
+過去の作品をアーカイブし、AI（**Suno AI** / **Claude**）と共作するための、オープンソースのナレッジベースです。Claude Code 単体で完結する前提で管理し、各ノートは [Open Knowledge Format](https://cloud.google.com/blog/products/data-analytics/how-the-open-knowledge-format-can-improve-data-sharing) に揃えた「YAMLフロントマター＋Markdown本文」の1ファイル1コンセプトで書きます。
 
 アーティストが自分の楽曲・アイデア・リファレンスを一元管理し、AIとの共作（作詞・アレンジ・プロモーション文生成など）を効率化することを目的としています。
 
-> **公開範囲について**: MITライセンスで公開しているのは `04_Templates/` や `scripts/` などVaultの「枠組み」のみです。`01_Songs/` `02_Seeds/` `03_References/` `05_Archives/` に入れる歌詞・アイデア・作品本体は各アーティストの個人情報に準じるものとして扱い、`.gitignore` によりGit管理・コミットの対象から除外しています。
+> **公開範囲について**: MITライセンスで公開しているのは `04_Templates/` や `scripts/` などリポジトリの「枠組み」のみです。`01_Songs/` `02_Seeds/` `03_References/` `05_Archives/` に入れる歌詞・アイデア・作品本体は各アーティストの個人情報に準じるものとして扱い、`.gitignore` によりGit管理・コミットの対象から除外しています。
 
 ## フォルダ構造
+
+各ノートは Open Knowledge Format に揃え、フロントマターに `type:`（`song` / `seed` / `reference` / `archive`）を必ず書きます。ノート間の参照は Markdown の通常リンク（`[曲名](../01_Songs/曲名.md)`）を使い、特定エディタの記法には依存しません。
 
 ```
 .
@@ -22,19 +24,13 @@
 ├── scripts/           # 既存楽曲の一括取り込み用スクリプト
 │   ├── import_songs.py
 │   └── sample_songs.csv
-├── CLAUDE.md          # Claude Codeがこのvaultで従うルール
+├── CLAUDE.md          # Claude Codeがこのリポジトリで従うルール
 └── README.md
 ```
 
 ## 使い方
 
-### 1. Obsidianでの本フォルダの開き方
-
-1. Obsidianを起動し、「Open folder as vault」を選択。
-2. このリポジトリのルートディレクトリ（`Ai-Music-Assistant/`）を指定して開く。
-3. 初回起動時、`01_Songs` などのフォルダがサイドバーに表示されればOK。
-
-### 2. 既存作品の取り込み方法
+### 1. 既存作品の取り込み方法
 
 #### (A) 手動入力
 
@@ -63,16 +59,16 @@ python3 scripts/import_songs.py title "曲名" "アーティスト名"
 
 生成されたノートは `01_Songs/` に保存されます。自動取得した内容は下書きのため、**必ず内容を確認・補完してください**。
 
-### 3. Suno AI × Claude / Gemini を使った作詞・楽曲制作ワークフロー
+### 2. Suno AI × Claude を使った作詞・楽曲制作ワークフロー
 
 1. **アイデアを蓄積する**: 思いついたフレーズ・コード進行・ボイスメモは `02_Seeds/` に `Seed_Template.md` を複製して記録する。
-2. **AIで展開する**: SeedノートやSongノートの「制作エピソード」を文脈として渡し、ClaudeまたはGeminiに歌詞・構成案を作らせる。
+2. **AIで展開する**: SeedノートやSongノートの「制作エピソード」を文脈として渡し、Claudeに歌詞・構成案を作らせる。
    - 依頼時は「Suno AI用に `[Verse]` `[Chorus]` 等の構成タグを付けて」と明示する（`CLAUDE.md` にもルールとして記載済み）。
 3. **Suno AIに投入する**: 生成された歌詞ブロックをそのままコピーし、Suno AIのプロンプト欄に貼り付けて楽曲を生成する。
-4. **結果をVaultに戻す**: 気に入った生成結果は `01_Songs/` のノートに追記し、`status` を `Demo` や `WIP` に更新する。リリースしたら `Released` に変更し、配信リンクを埋める。
-5. **プロモーション文の生成**: リリース済み曲の「制作エピソード・ストーリー」セクションを文脈として、Claude/GeminiにSNS投稿文やプロモーション文を生成させる。
+4. **結果をノートに戻す**: 気に入った生成結果は `01_Songs/` のノートに追記し、`status` を `Demo` や `WIP` に更新する。リリースしたら `Released` に変更し、配信リンクを埋める。
+5. **プロモーション文の生成**: リリース済み曲の「制作エピソード・ストーリー」セクションを文脈として、ClaudeにSNS投稿文やプロモーション文を生成させる。
 
-### 4. 歌詞動画をつくる（`scripts/lyric_video/`）
+### 3. 歌詞動画をつくる（`scripts/lyric_video/`）
 
 曲ノートの歌詞・音源・背景画像から、歌詞が動いて意味を伝える縦型（1080×1920 / 30fps）の
 歌詞動画を作ります。歌詞のタイミングは音源の文字起こし（faster-whisper）と

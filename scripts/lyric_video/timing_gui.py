@@ -65,8 +65,8 @@ from song_note import SongNote, sections_for_alignment  # noqa: E402
 from styles import DEFAULT_STYLE, STYLES  # noqa: E402
 
 SCRIPT_DIR = Path(__file__).resolve().parent
-VAULT_ROOT = SCRIPT_DIR.parent.parent
-SONGS_DIR = VAULT_ROOT / "01_Songs"
+REPO_ROOT = SCRIPT_DIR.parent.parent
+SONGS_DIR = REPO_ROOT / "01_Songs"
 UPLOAD_DIR = WORK_DIR / "uploads"
 MAX_BACKUPS = 30
 
