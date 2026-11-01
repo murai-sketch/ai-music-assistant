@@ -5,5 +5,6 @@
  "label": "走査線の帯",
  "note": "薄い走査の帯が、ゆっくり下へ流れる",
  "source": "scanBars",
- "params": {}
+ "params": {},
+ "overlaps": "効果 scan（間奏の VHS 風の帯）・背景の模様 stripes（動く帯）と、横の帯が流れる見え方が重なる"
 }

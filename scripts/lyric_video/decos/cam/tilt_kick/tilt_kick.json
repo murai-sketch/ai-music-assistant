@@ -6,5 +6,5 @@
  "note": "語が来るたびに画面が傾き、左右交互に跳ね、最後に水平に戻る",
  "source": "knTiltKick",
  "params": {},
- "fast": true
+ "overlaps": "既存のカメラ dutch（傾き）と傾く見え方が重なる（こちらは語ごとに左右交互に弾む）"
 }

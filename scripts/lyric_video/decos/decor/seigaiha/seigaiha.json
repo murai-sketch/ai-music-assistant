@@ -5,5 +5,6 @@
  "label": "青海波",
  "note": "画面の角から広がる、重なる同心円弧の波",
  "source": "seigaiha",
- "params": {}
+ "params": {},
+ "overlaps": "背景の模様 seigaiha（kinetic_bg の青海波。画面全体の動く模様）と、青海波の見え方が重なる（こちらは角から広がる弧）"
 }

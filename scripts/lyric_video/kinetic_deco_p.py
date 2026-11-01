@@ -236,7 +236,6 @@ def dust_beam(env, P):
     a = env.inout(0.8)
     if a <= 0:
         return
-    L = env.fg if env.dark else env.bg
     L = env.fg if np.mean(env.fg) > np.mean(env.bg) else env.bg
     right = bool(P.right)
     x0 = W * 0.78 if right else W * 0.22

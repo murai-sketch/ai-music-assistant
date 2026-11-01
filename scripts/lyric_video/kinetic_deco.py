@@ -183,9 +183,9 @@ class Pen:
         self.d.polygon([(float(x), float(y)) for x, y in pts], fill=self._c(color, a))
 
     def rect(self, x, y, w, h, color, a=1.0):
-        if a <= 0.004 or w <= 0 or h <= 0:
+        if a <= 0.004 or w < 0.5 or h < 0.5:
             return
-        self.d.rectangle([x, y, x + w - 1, y + h - 1], fill=self._c(color, a))
+        self.d.rectangle([x, y, max(x, x + w - 1), max(y, y + h - 1)], fill=self._c(color, a))
 
     def circle(self, cx, cy, r, fill=None, outline=None, w=1.0, a=1.0):
         if a <= 0.004 or r <= 0:
@@ -577,14 +577,14 @@ def draw_bg(name, frame, fonts, t, t0, cut, fg, bg, accent):
 BG_NEAR_LIMIT = 40     # 背景が文字の色へ近づく側に動ける量の上限（0〜255 の各チャンネル）
 
 
-def cam_pose(name, cut, lt, dur, size=VIDEO_SIZE):
-    """画面全体のカメラの姿勢。戻り値 dict：s（寄り）x・y（px）rot（度）skx（度）sx・sy（横・縦の伸縮）blur（px）cover（画面の外が見えないように寄りを足すか）"""
+def cam_pose(name, cut, lt, dur, size=VIDEO_SIZE, bg=(0, 0, 0)):
+    """画面全体のカメラの姿勢（bg＝その時刻の背景色。面が小さくなって空く所を埋める色）。戻り値 dict：s（寄り）x・y（px）rot（度）skx（度）sx・sy（横・縦の伸縮）blur（px）cover（画面の外が見えないように寄りを足すか）"""
     _load_principles()
     d = load_design("cam", name)
-    env = Env("cam", name, t=cut["start"] + lt, lt=lt, dur=dur, cut=cut, seed=int(cut["index"]), params=d["params"], size=size)
+    env = Env("cam", name, t=cut["start"] + lt, lt=lt, dur=dur, cut=cut, seed=int(cut["index"]), params=d["params"], size=size, bg=bg)
     env.words_n = d.get("words")
     pose = PRINCIPLES[("cam", d["principle"])]["fn"](env, env.P) or {}
-    out = {"s": 1.0, "x": 0.0, "y": 0.0, "rot": 0.0, "skx": 0.0, "sx": 1.0, "sy": 1.0, "blur": 0.0, "cover": True}
+    out = {"s": 1.0, "x": 0.0, "y": 0.0, "rot": 0.0, "skx": 0.0, "sx": 1.0, "sy": 1.0, "blur": 0.0, "cover": True, "fill": tuple(bg)}
     out.update(pose)
     return out
 

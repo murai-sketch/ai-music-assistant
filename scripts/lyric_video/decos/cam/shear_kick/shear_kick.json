@@ -6,5 +6,5 @@
  "note": "語（または拍）のたびに横へせん断され、ばねで戻る",
  "source": "knShearKick",
  "params": {},
- "fast": true
+ "overlaps": "既存のカメラ punch（拍の寄りと傾き）と、語・拍で弾む見え方が少し重なる"
 }

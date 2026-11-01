@@ -73,6 +73,8 @@ def excluded():
     for g_ in kinetic_deco.GROUPS:
         for dn in kinetic_deco.design_names(g_):
             out[(g_, dn)] = why[g_] + ("。点滅の規則に近い動き" if kinetic_deco.load_design(g_, dn)["fast"] else "")
+    out[("trans", "corner_swing")] = ("面が角を軸に振れて空いた所に地の色が広く見え、明るさの変化が大きい部類。点滅の事前検査（自動の割り当ては向き・本数を引き直す）の通り方が未検証で、"
+                                      "追加すると今までの曲の自動のつなぎの選び方（候補の並び）が変わる。direction で名指しして使う")
     for n in ("whip", "wipe_diagonal"):
         out[("trans", n)] = ("明るさの変化が大きい部類（kinetic_trans.FLASHY）。前の切り替えから 2 秒以上空ける規則（MIN_FLASH_GAP）と絡み、"
                              "違反すると描画器が止まる。自動の割り当ては切り替えの間隔を調整しないので入れない（direction で間隔を見て名指しする）")

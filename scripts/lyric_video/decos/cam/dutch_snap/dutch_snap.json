@@ -6,5 +6,5 @@
  "note": "寄りながら、途中で不意に画面が傾いて止まる",
  "source": "hrDutchSnap",
  "params": {},
- "fast": true
+ "overlaps": "既存のカメラ dutch（背景の絵の傾き）と、傾く見え方が重なる（こちらは画面全体＋字ごと、一瞬で傾く）"
 }

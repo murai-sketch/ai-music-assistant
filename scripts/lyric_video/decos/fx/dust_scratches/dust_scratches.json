@@ -6,5 +6,6 @@
  "note": "フィルムの縦傷と埃が、数コマだけ現れる",
  "source": "dustScratches",
  "params": {},
- "fast": true
+ "fast": true,
+ "overlaps": "字の加工 grain（フィルムの汚れ・粒子）と、フィルムの傷・埃の見え方が重なる"
 }

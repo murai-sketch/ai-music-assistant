@@ -7,5 +7,5 @@
  "note": "行を細い横帯に割り、帯ごとにずらし・傾けて積む（ブラインド・積み・波）",
  "source": "sliceStack",
  "params": {},
- "overlaps": "つなぎの blinds・slice_shift（帯に割ってずらす）と、W6 の退場 slices と見え方が重なる"
+ "overlaps": "つなぎの blinds・slice_shift（帯に割ってずらす）と、退場の増補 slices と見え方が重なる"
 }

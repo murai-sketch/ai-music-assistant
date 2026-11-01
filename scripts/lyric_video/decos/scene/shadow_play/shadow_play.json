@@ -7,5 +7,5 @@
  "note": "行を床に立て、光源の位置で影が日時計のように伸びて回る（または壁に大きく映る）",
  "source": "shadowPlay",
  "params": {},
- "overlaps": "W3 の字の加工 shadow（long・extrude・hard）の影と見え方が重なる（こちらは床に落ちる影が光源で回る）"
+ "overlaps": "字の加工 shadow（long・extrude・hard）の影と見え方が重なる（こちらは床に落ちる影が光源で回る）"
 }

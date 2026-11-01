@@ -6,5 +6,6 @@
  "note": "語ごとに画角が切り替わる（寄る・引く・ずらす）。途中の動きは無く、終わりに中央へ戻る",
  "source": "knJumpCut",
  "params": {},
- "fast": true
+ "fast": true,
+ "overlaps": "既存のカメラ punch・衝撃の寄り（impacts の zoom）・step の寄りと、寄りが切り替わる見え方が重なる"
 }

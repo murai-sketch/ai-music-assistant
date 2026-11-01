@@ -1049,9 +1049,9 @@ def _corner_swing(A, B, p, P, c):
     bg0 = tuple(int(round(c.bg_prev[i] + (c.bg[i] - c.bg_prev[i]) * p)) for i in range(3))
     out = Image.new("RGB", A.size, bg0)
     full = Image.new("L", A.size, 255)
-    for im, ang, dark in ((B, -90 * sg * (1 - e), 0.35 * (1 - e)), (A, 90 * sg * e, 0.25 * e)):
+    for im, ang in ((B, -90 * sg * (1 - e)), (A, 90 * sg * e)):
         coef = _pivot_coef(A.size, px, py, ang)
-        src = _darken(im, dark)
+        src = im          # 面を暗くしない（暗くすると地全体の明るさが往復して点滅の規則に触れる）
         out = Image.composite(src.transform(A.size, Image.AFFINE, coef, Image.BILINEAR), out, full.transform(A.size, Image.AFFINE, coef, Image.BILINEAR))
     lw = _lw(A.size, 0.006)
     a = math.radians(90 * sg * e)

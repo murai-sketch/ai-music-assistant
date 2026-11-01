@@ -198,7 +198,9 @@ def scan_bars(env, P):
     k = P.strength
     for i in range(int(P.bars)):
         h = int(H * (0.12 + 0.12 * env.r(i, 1)))
-        y = int(wrap(env.t * H * P.speed * (0.8 + 0.4 * env.r(i, 2)) + env.r(i, 3) * H * 1.5, H * 1.5) - H * 0.3)
+        # 時刻は背景の始まりから。1本目は始まりで画面の上 0〜0.7H に置く（ゆっくり下へ流れるので、行の間は画に残る）
+        base = (env.rr(0.3, 1.0, i, 3) if i == 0 else env.r(i, 3) * 1.5) * H
+        y = int(wrap(env.lt * H * P.speed * (0.8 + 0.4 * env.r(i, 2)) + base, H * 1.5) - H * 0.3)
         ramp = np.zeros(h, np.float32)
         ys = np.arange(h, dtype=np.float32) / max(h - 1, 1)
         ramp = np.where(ys < 0.85, ys / 0.85, (1 - ys) / 0.15)
@@ -360,7 +362,10 @@ def _event(env, period, dur_s, tag=0):
     """区間の中で period 秒ごとに起きる出来事。戻り値 (進み k=0〜1, 出来事の番号) か None。起きる位置は周期ごとに乱数で決める（履歴に依らない）"""
     t = env.lt
     cyc = int(math.floor(t / period))
-    start = cyc * period + env.rr(0.15, max(0.16, period - dur_s - 0.05), cyc, tag)
+    if cyc == 0:
+        start = env.rr(0.45, max(0.46, min(1.4, period - dur_s - 0.05)), cyc, tag)       # 区間の最初の周期は、出入りの弱い所（頭の 0.35 秒）を避けて、前のほうで1回起こす
+    else:
+        start = cyc * period + env.rr(0.15, max(0.16, period - dur_s - 0.05), cyc, tag)
     if start <= t < start + dur_s:
         return (t - start) / dur_s, cyc
     return None

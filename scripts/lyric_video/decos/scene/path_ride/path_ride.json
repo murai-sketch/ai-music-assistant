@@ -6,5 +6,7 @@
  "label": "ループ軌道",
  "note": "1字ずつが、直線から宙返りのループを描く軌道を走り抜ける",
  "source": "knPathRide",
- "params": {}
+ "params": {},
+ "fast": true,
+ "judge": "同検査で不合格：暗い地 3回/秒・白地 3回/秒"
 }

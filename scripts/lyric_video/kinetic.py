@@ -6339,7 +6339,7 @@ class KineticRenderer:
         for j in reversed(active):
             c = self.plan[j]
             if kinetic_deco.is_deco("cam", c.get("camera")):
-                return kinetic_deco.cam_pose(c["camera"], c, max(t - c["start"], 0.0), max(c["end"] - c["start"], 0.1))
+                return kinetic_deco.cam_pose(c["camera"], c, max(t - c["start"], 0.0), max(c["end"] - c["start"], 0.1), bg=self._deco_bg(j, t))
         return None
 
 

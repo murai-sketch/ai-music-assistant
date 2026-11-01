@@ -1154,15 +1154,32 @@ def t5_measure(out_dir=None, series=None):
         keep[f"{r[0]}|{r[1]}|{r[2]}"] = list(r)
     rows_path.write_text(json.dumps(keep, ensure_ascii=False, indent=0), encoding="utf-8")
     rows = [tuple(v) for v in keep.values()]
-    lines_out = ["# T5 の測定（人に見せない）", "",
-                 "動きあり・なしを同じ文・同じ時刻で描き、行の全フレーム（30fps）で RGB の差の最大値が 2 以上の画素の割合（見える %）を取った。"
-                 "見える%の最大が 0 の動きが「画に出ていない」。", "",
-                 f"動きの数：{len({(r[0], r[1]) for r in rows})}。画に出ていない（どの地でも見えたフレームが 0）：{len([1 for k in {(r[0], r[1]) for r in rows} if all(x[4] == 0 for x in rows if (x[0], x[1]) == k)])} 件。", "",
-                 "| 群 | 動き | 地 | 行のフレーム数 | 見えたフレーム数 | 見える%の最大 | maxΔ |", "|---|---|---|---|---|---|---|"]
+    _write_measure_md(tag, rows, out_dir)
+    return rows
+
+
+def tn_measure_merge(tag, out_dir=None):
+    """分割して測った結果（<tag>/_測定分割/<記号>/_測定_行.json）を集めて、<tag>/_測定_見せない.md を作る"""
+    out_dir = Path(out_dir or (DEMO_DIR / tag))
+    rows = []
+    for f in sorted((out_dir / "_測定分割").glob("*/_測定_行.json")):
+        rows += [tuple(v) for v in json.loads(f.read_text(encoding="utf-8")).values()]
+    keep = {f"{r[0]}|{r[1]}|{r[2]}": list(r) for r in rows}
+    (out_dir / "_測定_行.json").write_text(json.dumps(keep, ensure_ascii=False, indent=0), encoding="utf-8")
+    _write_measure_md(tag, [tuple(v) for v in keep.values()], out_dir)
+    return len(keep)
+
+
+def _write_measure_md(tag, rows, out_dir):
+    names_all = {(r[0], r[1]) for r in rows}
+    lines_out = [f"# {tag} の測定（人に見せない）", "",
+                 "部品あり・なしを同じ文・同じ時刻で描き、行（画面効果は区間。つなぎは境目の 0.6 秒前から 1.4 秒後まで）の全フレーム（30fps）で RGB の差の最大値が 2 以上の画素の割合（見える %）を取った。"
+                 "見える%の最大が 0 の部品が「画に出ていない」。ms の列は、分割して並行に測ったので機械の負荷で膨らんでいる（**費用の判断には使わない。費用は _費用_見せない.md**）。", "",
+                 f"部品の数：{len(names_all)}。画に出ていない（どの地でも見えたフレームが 0）：{len([1 for k in names_all if all(x[4] == 0 for x in rows if (x[0], x[1]) == k)])} 件。", "",
+                 "| 群 | 部品 | 地 | 測ったフレーム数 | 見えたフレーム数 | 見える%の最大 | maxΔ |", "|---|---|---|---|---|---|---|"]
     for r in rows:
         lines_out.append(f"| {r[0]} | {r[1]} | {r[2]} | {r[3]} | {r[4]} | {r[5]:.2f} | {r[6]} |")
     (out_dir / "_測定_見せない.md").write_text("\n".join(lines_out) + "\n", encoding="utf-8")
-    return rows
 
 
 # --- 装飾・背景・カメラ・効果の増補（kinetic_deco。T6）と、動きつき構図・立体・紙の変形・コーナースイング（kinetic_scene・kinetic_trans。T7）のデモ。
@@ -1254,21 +1271,33 @@ def _t6_series(tag, sym, group, names, look_tag, look_name, role, out_dir, table
     side = out_dir / f"{tag}_{sym}_{look_tag}_並べ.mp4"
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(old), "-i", str(new), "-filter_complex", "[0:v][1:v]hstack=inputs=2[v]",
                     "-map", "[v]", "-map", "1:a?", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20", "-c:a", "aac", str(side)], check=True)
-    for i, nm in enumerate(names):
-        t0 = lines[i + (1 if group == "trans" else 0)][1]
-        table.append((case, i, f"| {case} | {'境目' if group == 'trans' else '行'}{i + 1}（{t0:.1f}秒〜） | {_t6_label(group, nm)} | {'S1' if T6_TEXTS[i % 3] == S1 else 'S4' if T6_TEXTS[i % 3] == S4 else 'S2'} |"))
+    table.extend(_t6_table_rows(case, group, names))
     return [new, side]
 
 
-def tn(tag, out_dir=None, stills=False, series=None):
+def _t6_table_rows(case, group, names):
+    lines = _t6_rows(group, names)
+    out = []
+    for i, nm in enumerate(names):
+        t0 = lines[i + (1 if group == "trans" else 0)][1]
+        out.append((case, i, f"| {case} | {'境目' if group == 'trans' else '行'}{i + 1}（{t0:.1f}秒〜） | {_t6_label(group, nm)} | {'S1' if T6_TEXTS[i % 3] == S1 else 'S4' if T6_TEXTS[i % 3] == S4 else 'S2'} |"))
+    return out
+
+
+def tn(tag, out_dir=None, stills=False, series=None, table_only=False, ground=None):
     """T6（装飾・背景・カメラ・効果の増補 37 件）／T7（動きつき構図 14・立体・紙の変形 20・コーナースイング）のデモ。記号 A〜H。暗い地・白地。置き場 _work/_demo_T33/<tag>/"""
     ser = _TN[tag]
     out_dir = Path(out_dir or (DEMO_DIR / tag))
     out_dir.mkdir(parents=True, exist_ok=True)
     made, table = [], []
     for look_tag, (look_name, role) in T3_LOOKS.items():
+        if ground and look_tag != ground:
+            continue
         for sym, (group, names) in ser.items():
             if series and sym not in series:
+                continue
+            if table_only:
+                table.extend(_t6_table_rows(f"{tag}_{sym}_{look_tag}", group, names))
                 continue
             made += _t6_series(tag, sym, group, names, look_tag, look_name, role, out_dir, table)
     rows_path = out_dir / "_対応表_行.json"
@@ -1379,6 +1408,74 @@ def tn_measure(tag, out_dir=None, series=None):
     return rows
 
 
+def tn_cost(tag, out_dir=None, series=None, ground="暗い地", rounds=3):
+    """1フレームあたりの費用（ms）を部品ごとに測る（人に見せない。機械が空いているときに、他の処理を走らせずに1つだけ動かす）。
+    部品あり・なしを同じ文・同じ時刻で、行の中の5つの時刻（行の頭から 0.25・0.6・1.0・1.6・2.4 秒。行の長さを超える点は除く）で描き、各時刻を {rounds} 回描いた中央値の平均を出す。
+    最初の 1 回は書体・キャッシュの準備なので数えない。出力 <tag>/_費用_見せない.md（部品ごとに あり／なし／差／あり側の最大の時刻）"""
+    import time
+
+    ser = _TN[tag]
+    out_dir = Path(out_dir or (DEMO_DIR / tag))
+    out_dir.mkdir(parents=True, exist_ok=True)
+    look_name, role = T3_LOOKS[ground]
+    rows = []
+    saved = kinetic.render_kinetic
+    try:
+        for sym, (group, names) in ser.items():
+            if series and sym not in series:
+                continue
+            if group == "fx":
+                pass
+            lines = _t6_rows(group, names)
+            dur = _t6_duration(group, names)
+            rens = {}
+            for with_ in (True, False):
+                case = f"{tag}c_{sym}_{'a' if with_ else 'n'}"
+                cap = {}
+
+                def fake(image_path, audio_path, plan, beats, style, output_path, progress=None, t_start=None, t_end=None, backgrounds=None, look=None, cap=cap):
+                    cap.update(image_path=image_path, plan=plan, beats=beats, style=style, backgrounds=backgrounds, look=look)
+                    return Path("/dev/null")
+
+                kinetic.render_kinetic = fake
+                make_case(case, lines, dur, _t6_direction(group, names, look_name, role, with_), out_dir=out_dir / "_費用の作業", root=out_dir / "_費用の作業", work_name=case)
+                rens[with_] = kinetic.KineticRenderer(cap["image_path"], cap["plan"], cap["beats"], cap["style"], duration=dur, backgrounds=cap["backgrounds"], look=cap["look"])
+            for i, nm in enumerate(names):
+                if group == "fx":
+                    base, span = 0.5 + i * T6_ROW["fx"] + T6_FX_LINE, T6_ROW["fx"] - T6_FX_LINE
+                elif group == "trans":
+                    base, span = lines[i][2] - 0.4, 1.2
+                else:
+                    base, span = lines[i][1], lines[i][2] - lines[i][1]
+                ts = [base + o for o in (0.25, 0.6, 1.0, 1.6, 2.4) if o < span - 0.02] or [base + span / 2]
+                for t in ts:
+                    rens[True].frame_at(t)
+                    rens[False].frame_at(t)
+                on_l, off_l = [], []
+                for t in ts:
+                    a, b = [], []
+                    for _ in range(rounds):
+                        c0 = time.perf_counter()
+                        rens[True].frame_at(t)
+                        c1 = time.perf_counter()
+                        rens[False].frame_at(t)
+                        c2 = time.perf_counter()
+                        a.append((c1 - c0) * 1000)
+                        b.append((c2 - c1) * 1000)
+                    on_l.append(sorted(a)[len(a) // 2])
+                    off_l.append(sorted(b)[len(b) // 2])
+                rows.append((group, nm, sum(on_l) / len(on_l), sum(off_l) / len(off_l), max(on_l), len(ts)))
+    finally:
+        kinetic.render_kinetic = saved
+    lines_out = [f"# {tag} の費用（人に見せない。1フレームあたりの ms）", "",
+                 f"部品あり・なしを同じ文・同じ時刻で描き、行の中の最大5つの時刻 × {rounds} 回の中央値の平均（書体・キャッシュの準備の1回は数えない）。地は {ground}。"
+                 "差＝あり−なし。**測ったときの機械の負荷で変わる**（測るときは他の処理を止める）。判断（落とす・残す・自動に入れる）はユーザー。", "",
+                 "| 群 | 部品 | あり ms | なし ms | 差 ms | あり側の最大 ms | 時刻数 |", "|---|---|---|---|---|---|---|"]
+    for g, nm, on, off, mx, n in rows:
+        lines_out.append(f"| {g} | {nm} | {on:.1f} | {off:.1f} | {on - off:.1f} | {mx:.1f} | {n} |")
+    (out_dir / "_費用_見せない.md").write_text("\n".join(lines_out) + "\n", encoding="utf-8")
+    return rows
+
 def t6_measure(out_dir=None, series=None):
     return tn_measure("T6", out_dir, series)
 
@@ -1391,6 +1488,10 @@ def main():
     ap.add_argument("demo", choices=["D1", "D2", "D1o", "D2o", "D3", "D3R", "D4", "D5", "D6", "D6-N", "D6-P", "C1", "C2", "K1", "K2", "K3", "T1", "T1F", "T1F-M", "T2", "T3", "T5", "T6", "T7"])
     ap.add_argument("--series", help="T5・T6 だけ：作る記号（例 A,B）。省略は全部")
     ap.add_argument("--measure", action="store_true", help="T5・T6 だけ：デモ動画は作らず、画に出ているかの測定だけを行う（T5/_測定_見せない.md・T6/_測定_見せない.md）")
+    ap.add_argument("--ground", choices=["暗い地", "白地"], help="T6・T7 だけ：作る地（省略は両方）")
+    ap.add_argument("--merge", action="store_true", help="T6・T7 の --measure だけ：分割して測った結果（--out <tag>/_測定分割/<記号>）を集めて md を作る")
+    ap.add_argument("--cost", action="store_true", help="T6・T7 だけ：1フレームあたりの費用（ms）を部品ごとに測る（人に見せない。T?/_費用_見せない.md。機械が空いているときに）")
+    ap.add_argument("--table-only", action="store_true", help="T6・T7 だけ：動画は作らず、対応表（_対応表_見せない.md）だけを作り直す")
     ap.add_argument("--out", help="出力先（既定: _work/_demo_T33/<名前>/。D6-N・D6-P は _work/_demo_T33/_test_再生しない/<名前>/）")
     ap.add_argument("--stills", action="store_true", help="静止画一覧も作る")
     ap.add_argument("--no-trans-check", action="store_true",
@@ -1416,11 +1517,18 @@ def main():
             print(f"[DEMO] {p}")
         return
     if args.demo in ("T6", "T7"):
+        if args.cost:
+            rows = tn_cost(args.demo, args.out, args.series.split(",") if args.series else None, args.ground or "暗い地")
+            print(f"[DEMO] 費用 {len(rows)} 行")
+            return
         if args.measure:
+            if args.merge:
+                print(f"[DEMO] 測定 {tn_measure_merge(args.demo, args.out)} 行（分割した結果を集めた）")
+                return
             rows = tn_measure(args.demo, args.out, args.series.split(",") if args.series else None)
             print(f"[DEMO] 測定 {len(rows)} 行")
             return
-        for p in tn(args.demo, args.out, args.stills, args.series.split(",") if args.series else None):
+        for p in tn(args.demo, args.out, args.stills, args.series.split(",") if args.series else None, args.table_only, args.ground):
             print(f"[DEMO] {p}")
         return
     for p in {"D1": d1, "D2": d2, "D1o": d1o, "D2o": d2o, "D3": d3, "D3R": d3r, "D4": d4, "D5": d5, "D6": d6,

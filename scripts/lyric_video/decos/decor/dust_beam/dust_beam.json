@@ -5,5 +5,6 @@
  "label": "光の筋と埃",
  "note": "高い窓からの斜めの光の帯に、埃が漂う",
  "source": "hrDustBeam",
- "params": {}
+ "params": {},
+ "overlaps": "装飾 radial（中心へ向かう集中線）とは別。背景の装飾 sparkle の光の粒と見え方が少し重なる"
 }

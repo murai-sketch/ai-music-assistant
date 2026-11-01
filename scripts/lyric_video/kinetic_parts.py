@@ -16,6 +16,9 @@ direction の名前の検査（入り・構図・保持・退場・装飾・行�
   ＋ design 構図の意匠（layouts/<原理>/<意匠>.json。名前は「原理/意匠」。構図の原理は layout 群、意匠はこの群。意匠は JSON を足すだけで増える）
   ＋ treat_design 字の加工の意匠（treats/<原理>/<意匠>.json。原理は edge・shadow・fill・mark・warp。名前は「原理/意匠」。direction の行の項目 treat で名指しする。
     既存の treat 群（プランの texture・emphasis など。自動の割り当てが置く）には触れない）
+  ＋ decor・bg・cam・fx の増補（decos/<群>/<原理>/<意匠>.json。kinetic_deco。名前は各群の中で1つ）：decor＝行の項目 decor／bg＝行の項目 bgfx／
+    cam＝行の項目 camera（画面全体を動かす。今までの cam は背景の絵だけを動かす）／fx＝direction の interludes の kind（区間の中の完成した 1 枚にかける）
+  ＋ scene 動きつき構図（kind: motion）と立体・紙の変形（kind: surface）（decos/scene/<原理>/<意匠>.json。kinetic_scene。行の項目 scene。語ごとに行列で描き、字ごとの経路 _Cut.draw を通らない）
 
 各部品の項目：
   tags       向く気分（MOODS の鍵）。kinetic_fx.enabled_techniques がこの表を引く（曲の性格 → 気分 → 部品）。自動の割り当てが使う部品にだけ付けている（W4）
@@ -118,7 +121,7 @@ _TRANS_NOTES = {
     "tiles_fall": "タイルに割れて落ちて替わる。マスは 120〜148px（13〜16 分割。大きいマスは落ちる暗い破片が明るい面を1フレームおきに覆って点滅になる）",
     "pixelate": "モザイクが粗くなって、戻ったら替わっている",
     "cube": "立方体が1面転がる（縦の帯を拡縮して遠近をつける。最も重い部品）",
-    "corner_swing": "画面の角を軸に、前の面が90度振れて抜け、今の面が反対側から振れて入る（コーナースイング）。spin_out は中心で回る。空いた所は地の色",
+    "corner_swing": "画面の角を軸に、前の面が90度振れて抜け、今の面が反対側から振れて入る（コーナースイング）。spin_out は中心で回る。空いた所は地の色。デモの書き出し後の点滅の検査：暗い地は 4 つの角とも合格（警告 2回/秒が 2 角）、白地は角 0 で 3回/秒の不合格（要判定。向きは行の項目 trans_seed で引き直せる）",
 }
 
 # 登録の順は、表に写す前の定義の順のまま（direction の検査の文に名前を並べるとき、前と同じ並びになる）
@@ -264,7 +267,8 @@ import kinetic_deco as _kd
 for _g in _kd.GROUPS:
     for _n in _kd.design_names(_g):
         _d = _kd.load_design(_g, _n)
-        PARTS[_g][_n] = _p(_JIZURA, note=f"{_d['label']}（{_d['principle']}）。{_d['note']}" + ("。点滅の規則に近い動き（自動の割り当てには入れない）" if _d["fast"] else ""))
+        PARTS[_g][_n] = _p(_JIZURA, note=f"{_d['label']}（{_d['principle']}）。{_d['note']}" + ("。点滅の規則に近い動き（自動の割り当てには入れない）" if _d["fast"] else "")
+                           + (f"。見え方が重なる：{_d['overlaps']}" if _d.get("overlaps") else "") + (f"。要判定：{_d['judge']}" if _d.get("judge") else ""))
 
 
 # ---------------------------------------------------------------------------

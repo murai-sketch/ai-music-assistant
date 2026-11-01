@@ -6,5 +6,6 @@
  "note": "画面の縁に、小さな砂嵐の四角が 24Hz 以下でちらつく",
  "source": "hrStaticPatch",
  "params": {},
- "fast": true
+ "fast": true,
+ "overlaps": "字の加工 grain（フィルムの粒）・つなぎの砂嵐（作っていない noise_cut）と、ざらつきの見え方が近い"
 }

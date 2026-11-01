@@ -6,5 +6,5 @@
  "note": "画面全体が遠くから一気に寄り、行き過ぎて止まる",
  "source": "knRushIn",
  "params": {},
- "fast": true
+ "overlaps": "既存のカメラ push_in・衝撃の寄り（slam の land_zoom）と、寄る見え方が重なる（こちらは奥から一気に・行き過ぎて止まる）"
 }
