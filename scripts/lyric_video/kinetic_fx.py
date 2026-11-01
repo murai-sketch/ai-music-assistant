@@ -26,6 +26,7 @@ import re
 import unicodedata
 
 import kinetic_auto
+import kinetic_deco
 import kinetic_parts
 from align import detect_language
 
@@ -311,13 +312,18 @@ class Decor:
             self._cache[key] = im
         return im
 
-    def draw(self, frame, cut, t, color, accent, cam):
+    def draw(self, frame, cut, t, color, accent, cam, ctx=None):
+        """ctx：増補の装飾（kinetic_deco）が読む材料 {"bg": 背景色, "rect": 読み字の外接矩形}。今までの装飾は読まない"""
         name = cut.get("decor")
         if not name:
             return
         tl = t - cut["start"]
         dur = max(cut["end"] - cut["start"], 0.1)
         if tl < 0 or tl > dur:
+            return
+        if kinetic_deco.is_deco("decor", name):
+            c = ctx or {}
+            kinetic_deco.draw_decor(name, frame, self.fonts, cut, tl, dur, color, accent, c.get("bg", (16, 16, 20)), c.get("rect"))
             return
         fade = min(tl / 0.12, (dur - tl) / 0.1, 1.0)
         if fade <= 0:

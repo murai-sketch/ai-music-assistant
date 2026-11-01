@@ -1,0 +1,9 @@
+{
+ "group": "bg",
+ "principle": "dead_trees",
+ "name": "dead_trees",
+ "label": "枯れ木の森",
+ "note": "枝分かれする枯れ木の影が二層に揺れ、足元に霧",
+ "source": "hrDeadTrees",
+ "params": {}
+}

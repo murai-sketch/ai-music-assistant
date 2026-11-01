@@ -1,0 +1,11 @@
+{
+ "group": "scene",
+ "kind": "surface",
+ "principle": "sideways",
+ "name": "sideways",
+ "label": "縦倒し",
+ "note": "行を90度倒して画面の縁に沿わせ、残りの面に小さな添え書きを置く",
+ "source": "sideways",
+ "params": {},
+ "overlaps": "構図の原理 plate の縦組みの面・縦組みの組版（layout: vertical）と、字が縦に並ぶ見え方が重なる（こちらは行ごと90度倒す）"
+}

@@ -1,0 +1,11 @@
+{
+ "group": "scene",
+ "kind": "surface",
+ "principle": "kaleido",
+ "name": "kaleido",
+ "label": "万華鏡",
+ "note": "行の短い語が放射状の楔で映され、中央の円（または帯）に行が読めるように置かれる",
+ "source": "kaleido",
+ "params": {},
+ "overlaps": "fx の kaleido（間奏の万華鏡。背景の絵を鏡映し）と見え方が重なる（こちらは行の語を楔に映す）。W7 の背景 sigil とも円形が重なる"
+}

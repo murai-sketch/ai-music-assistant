@@ -1,0 +1,10 @@
+{
+ "group": "cam",
+ "principle": "shear_kick",
+ "name": "shear_kick",
+ "label": "シアーキック",
+ "note": "語（または拍）のたびに横へせん断され、ばねで戻る",
+ "source": "knShearKick",
+ "params": {},
+ "fast": true
+}

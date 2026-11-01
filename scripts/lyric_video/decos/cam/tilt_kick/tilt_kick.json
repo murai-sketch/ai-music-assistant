@@ -1,0 +1,10 @@
+{
+ "group": "cam",
+ "principle": "tilt_kick",
+ "name": "tilt_kick",
+ "label": "語で傾く",
+ "note": "語が来るたびに画面が傾き、左右交互に跳ね、最後に水平に戻る",
+ "source": "knTiltKick",
+ "params": {},
+ "fast": true
+}

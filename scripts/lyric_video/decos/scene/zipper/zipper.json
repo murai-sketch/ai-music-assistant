@@ -1,0 +1,11 @@
+{
+ "group": "scene",
+ "kind": "surface",
+ "principle": "zipper",
+ "name": "zipper",
+ "label": "ジッパー",
+ "note": "布の2枚がジッパーで開いて字が見える（縦組みの行は縦のジッパー）",
+ "source": "zipper",
+ "params": {},
+ "overlaps": "つなぎの doors（観音開き）と、中心から割れて開く見え方が重なる"
+}

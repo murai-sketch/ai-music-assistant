@@ -1,0 +1,11 @@
+{
+ "group": "scene",
+ "kind": "surface",
+ "principle": "curtain",
+ "name": "curtain",
+ "label": "幕",
+ "note": "字の前の緞帳が左右・上下・上へ開いて字を見せる",
+ "source": "curtain",
+ "params": {},
+ "overlaps": "つなぎの doors・cover（面が左右・上下へ開く）と見え方が重なる。幕が字の前にある点が違う"
+}

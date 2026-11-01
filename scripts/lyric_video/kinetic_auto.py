@@ -63,6 +63,16 @@ def excluded():
         for dn in kinetic_motion.design_names(ph):
             d = kinetic_motion.load_design(ph, dn)
             out[(ph, dn)] = (_FAST_WHY if d["fast"] else _MOTION_WHY)
+    # 増補の装飾・背景・カメラ・効果（kinetic_deco）。気分のタグを付けていない。理由は群ごと
+    import kinetic_deco
+    why = {"decor": "読み字の外接矩形・行の文字から隅や縁に置き場を決める装飾で、自動の曲（direction なし・テーマなし）の行での見え方（背景の絵・既存の装飾との重なり）が未検証。direction で名指しして使う",
+           "bg": "背景の絵そのもの。自動の曲では背景の絵・模様・下敷きと重なり、文字との対比が背景の明暗に左右される（未検証）。direction の行の項目 bgfx で名指しして使う",
+           "cam": "画面全体（背景・装飾・字ごと）を動かす。今までのカメラ（背景の絵だけを動かす）と見え方が重なり、自動の曲の字の読ませる時間への影響が未検証。direction の行の項目 camera で名指しして使う",
+           "scene": "行を語に分けて語ごとに行列で描く別の描き方（今までの字ごとの経路を通らない）。読み字の安全域・余白の検査・点の層の空け・stack・page が掛からず、自動の曲の字の読ませる時間への影響が未検証。direction の行の項目 scene で名指しして使う",
+           "fx": "画面全体にかける効果で、direction の interludes の区間の中だけに掛かる（自動の曲に間奏の効果の指定の道が無い）。名指しして使う"}
+    for g_ in kinetic_deco.GROUPS:
+        for dn in kinetic_deco.design_names(g_):
+            out[(g_, dn)] = why[g_] + ("。点滅の規則に近い動き" if kinetic_deco.load_design(g_, dn)["fast"] else "")
     for n in ("whip", "wipe_diagonal"):
         out[("trans", n)] = ("明るさの変化が大きい部類（kinetic_trans.FLASHY）。前の切り替えから 2 秒以上空ける規則（MIN_FLASH_GAP）と絡み、"
                              "違反すると描画器が止まる。自動の割り当ては切り替えの間隔を調整しないので入れない（direction で間隔を見て名指しする）")

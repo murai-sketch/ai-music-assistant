@@ -1,0 +1,11 @@
+{
+ "group": "scene",
+ "kind": "surface",
+ "principle": "flag",
+ "name": "flag",
+ "label": "はためく旗",
+ "note": "竿に付いた布が風で波打ち、字は布の傾きと伸縮に合わせて写る",
+ "source": "flag",
+ "params": {},
+ "overlaps": "W3 の字の変形 warp（baseline・tilt_alt＝字ごとの上下・傾き）と、波打つ見え方が重なる"
+}

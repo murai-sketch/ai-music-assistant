@@ -1,0 +1,9 @@
+{
+ "group": "decor",
+ "principle": "cracks",
+ "name": "cracks",
+ "label": "ひび割れ",
+ "note": "画面の角から細い亀裂が枝分かれして伸びる",
+ "source": "hrCracks",
+ "params": {}
+}

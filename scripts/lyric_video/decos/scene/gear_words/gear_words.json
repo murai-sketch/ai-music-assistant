@@ -1,0 +1,10 @@
+{
+ "group": "scene",
+ "kind": "motion",
+ "principle": "gear_words",
+ "name": "gear_words",
+ "label": "歯車",
+ "note": "語が歯車に載って次々に噛み合い、1語ごとに全体が1回転する",
+ "source": "knGearWords",
+ "params": {}
+}

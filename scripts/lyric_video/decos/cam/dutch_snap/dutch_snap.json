@@ -1,0 +1,10 @@
+{
+ "group": "cam",
+ "principle": "dutch_snap",
+ "name": "dutch_snap",
+ "label": "不意の傾き",
+ "note": "寄りながら、途中で不意に画面が傾いて止まる",
+ "source": "hrDutchSnap",
+ "params": {},
+ "fast": true
+}

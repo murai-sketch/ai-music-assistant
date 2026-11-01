@@ -1,0 +1,11 @@
+{
+ "group": "scene",
+ "kind": "surface",
+ "principle": "fisheye",
+ "name": "fisheye",
+ "label": "魚眼レンズ",
+ "note": "レンズが行の上を渡り、通る所の字だけが膨らんで差し色になる",
+ "source": "fisheye",
+ "params": {},
+ "overlaps": "W3 の字の変形 warp（size_wave・wide＝字ごとの拡大）と、行の中で字が膨らむ見え方が重なる。効果の bulge（JIZURA）は fx には作っていない"
+}

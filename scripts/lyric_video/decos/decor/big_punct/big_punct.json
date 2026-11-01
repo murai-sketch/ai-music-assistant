@@ -1,0 +1,9 @@
+{
+ "group": "decor",
+ "principle": "big_punct",
+ "name": "big_punct",
+ "label": "大きな約物",
+ "note": "言葉の対角に、薄く大きな「 」を置く",
+ "source": "tyBigPunct",
+ "params": {}
+}

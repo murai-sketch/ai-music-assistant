@@ -1,0 +1,9 @@
+{
+ "group": "bg",
+ "principle": "corridor",
+ "name": "corridor",
+ "label": "暗い廊下",
+ "note": "奥へ続く廊下の線が手前へ迫る。奥の灯が途切れる",
+ "source": "hrCorridor",
+ "params": {}
+}

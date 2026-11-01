@@ -1,0 +1,9 @@
+{
+ "group": "decor",
+ "principle": "leaders",
+ "name": "leaders",
+ "label": "引き出し線",
+ "note": "言葉の角から線を引き、番号と字数のラベルを付ける",
+ "source": "leaders",
+ "params": {}
+}

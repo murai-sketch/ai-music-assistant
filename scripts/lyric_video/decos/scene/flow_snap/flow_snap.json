@@ -1,0 +1,10 @@
+{
+ "group": "scene",
+ "kind": "motion",
+ "principle": "flow_snap",
+ "name": "flow_snap",
+ "label": "流れて整列",
+ "note": "字が波の軌跡で流れ込み、行の中ほどで止まって、格子の升目に整列する",
+ "source": "knFlowSnap",
+ "params": {}
+}

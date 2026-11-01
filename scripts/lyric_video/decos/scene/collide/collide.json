@@ -1,0 +1,10 @@
+{
+ "group": "scene",
+ "kind": "motion",
+ "principle": "collide",
+ "name": "collide",
+ "label": "正面衝突",
+ "note": "行が2つに割れて左右から飛び込み、ぶつかって潰れ、火花が散る",
+ "source": "knCollide",
+ "params": {}
+}

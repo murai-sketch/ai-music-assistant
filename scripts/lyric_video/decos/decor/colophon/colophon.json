@@ -1,0 +1,9 @@
+{
+ "group": "decor",
+ "principle": "colophon",
+ "name": "colophon",
+ "label": "奥付",
+ "note": "行の番号・時間・字数を、空いた隅に版元表示のように打つ",
+ "source": "tyColophon",
+ "params": {}
+}

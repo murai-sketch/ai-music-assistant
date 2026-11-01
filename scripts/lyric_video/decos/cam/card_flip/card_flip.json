@@ -1,0 +1,10 @@
+{
+ "group": "cam",
+ "principle": "card_flip",
+ "name": "card_flip",
+ "label": "カード返し",
+ "note": "画面がカードのように返って現れ、語ごとにつまむ",
+ "source": "knCardFlip",
+ "params": {},
+ "fast": true
+}

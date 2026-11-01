@@ -1,0 +1,10 @@
+{
+ "group": "cam",
+ "principle": "jump_cut",
+ "name": "jump_cut",
+ "label": "ジャンプカット",
+ "note": "語ごとに画角が切り替わる（寄る・引く・ずらす）。途中の動きは無く、終わりに中央へ戻る",
+ "source": "knJumpCut",
+ "params": {},
+ "fast": true
+}

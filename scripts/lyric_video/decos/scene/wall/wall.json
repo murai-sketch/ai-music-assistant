@@ -1,0 +1,11 @@
+{
+ "group": "scene",
+ "kind": "surface",
+ "principle": "wall",
+ "name": "wall",
+ "label": "壁面パース",
+ "note": "部屋の隅の2枚の壁に、行が遠近で写る（大きく／小さく）",
+ "source": "wall",
+ "params": {},
+ "overlaps": "既存のカメラ（dutch・tilt）の傾きと、面が斜めになる見え方が重なる"
+}

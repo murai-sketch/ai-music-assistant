@@ -1,0 +1,11 @@
+{
+ "group": "scene",
+ "kind": "surface",
+ "principle": "accordion",
+ "name": "accordion",
+ "label": "蛇腹",
+ "note": "折り目のある帯に字が載り、折れの角度が揺れて、遠近で上下が交互に縮む",
+ "source": "accordion",
+ "params": {},
+ "overlaps": "W6 の入りの accordion 系の字ごとの折り（fold）と見え方が重なる"
+}

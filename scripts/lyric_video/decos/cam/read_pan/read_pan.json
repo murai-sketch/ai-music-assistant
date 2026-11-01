@@ -1,0 +1,9 @@
+{
+ "group": "cam",
+ "principle": "read_pan",
+ "name": "read_pan",
+ "label": "読み追い",
+ "note": "語ごとに画面が一歩ずつ横へ送られ、終わりに中央へ戻る",
+ "source": "knReadPan",
+ "params": {}
+}

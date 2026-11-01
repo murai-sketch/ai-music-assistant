@@ -1,0 +1,10 @@
+{
+ "group": "scene",
+ "kind": "motion",
+ "principle": "quarter_turn",
+ "name": "quarter_turn",
+ "label": "直角ターン",
+ "note": "語が90度ずつ曲がる階段状に連なり、カメラが語ごとに回って追う",
+ "source": "knQuarterTurn",
+ "params": {}
+}

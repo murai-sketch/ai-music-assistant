@@ -1,0 +1,9 @@
+{
+ "group": "decor",
+ "principle": "sigil",
+ "name": "sigil",
+ "label": "魔法陣",
+ "note": "ゆっくり回る記号の輪と七芒星を、細い線で言葉の裏に引く",
+ "source": "hrSigil",
+ "params": {}
+}

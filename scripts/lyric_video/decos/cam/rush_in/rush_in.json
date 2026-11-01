@@ -1,0 +1,10 @@
+{
+ "group": "cam",
+ "principle": "rush_in",
+ "name": "rush_in",
+ "label": "奥から突進",
+ "note": "画面全体が遠くから一気に寄り、行き過ぎて止まる",
+ "source": "knRushIn",
+ "params": {},
+ "fast": true
+}

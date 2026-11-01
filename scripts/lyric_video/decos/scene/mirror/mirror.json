@@ -1,0 +1,11 @@
+{
+ "group": "scene",
+ "kind": "surface",
+ "principle": "mirror",
+ "name": "mirror",
+ "label": "鏡像",
+ "note": "行の下に地平線を引き、行の逆さの像が帯ごとに薄れながら映る",
+ "source": "mirror",
+ "params": {},
+ "overlaps": "W3 の字の加工 shadow/reflection（映り込み）と重なる（こちらは地平線と帯ごとの薄れ・波が付く）"
+}

@@ -1,0 +1,10 @@
+{
+ "group": "scene",
+ "kind": "motion",
+ "principle": "swap_center",
+ "name": "swap_center",
+ "label": "入れ替わり",
+ "note": "画面中央で語が次々に入れ替わり、最後に全部が行の形に整列する",
+ "source": "knSwapCenter",
+ "params": {}
+}

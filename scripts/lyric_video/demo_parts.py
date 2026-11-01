@@ -31,6 +31,10 @@ demo_parts.py
                                       # あわせて、2つ重ねた版（F）と、明朝に塗りの模様を掛けた版（G。白地だけ）。置き場は _work/_demo_T33/T3/。値と記号の対応は T3/_対応表_見せない.md
   python3 demo_parts.py T5            # 入り・保持・退場の増補（W6）62 件と、計画の例として足した 7 件（N・O）。記号（A〜O）ごとに5件（M は4件・J は3件・N は2件）を行ごとに順に見せる1本と、同じ文・同じ時刻の「掛けない」を左に並べた等倍版。暗い地・白地。
                                       # 置き場は _work/_demo_T33/T5/。値と記号の対応は T5/_対応表_見せない.md。--measure で 62 件が画に出ているかの測定（T5/_測定_見せない.md）だけを行う
+  python3 demo_parts.py T6            # 装飾・背景・カメラ・効果の増補 37 件（kinetic_deco）。記号（A〜H）ごとに行ごとに順に見せる1本と、同じ文・同じ時刻の「掛けない」を左に並べた等倍版。暗い地・白地。
+                                      # 置き場は _work/_demo_T33/T6/。値と記号の対応は T6/_対応表_見せない.md。--measure で 37 件が画に出ているかの測定（T6/_測定_見せない.md）だけを行う
+  python3 demo_parts.py T7            # 動きつき構図 14・立体・紙の変形 20（kinetic_scene）と、つなぎ corner_swing（4つの角）。記号（A〜H）ごとに行ごとに順に見せる1本と、同じ文・同じ時刻の「掛けない」を左に並べた等倍版。暗い地・白地。
+                                      # 置き場は _work/_demo_T33/T7/。値と記号の対応は T7/_対応表_見せない.md。--measure で画に出ているかと 1 フレームの費用（ms）の測定（T7/_測定_見せない.md）だけを行う
   python3 demo_parts.py D1 --stills   # 静止画一覧も作る
 
 出力は _work/_demo_T33/<名前>/（Git に入らない）。--out で変える。
@@ -1161,11 +1165,232 @@ def t5_measure(out_dir=None, series=None):
     return rows
 
 
+# --- 装飾・背景・カメラ・効果の増補（kinetic_deco。T6）と、動きつき構図・立体・紙の変形・コーナースイング（kinetic_scene・kinetic_trans。T7）のデモ。
+# T1〜T5 と同じ作り：記号だけを見せ、対応は _対応表_見せない.md。装飾（direction の行の項目 decor）・背景の絵（bgfx）・カメラ（camera。画面全体）・scene（scene）は行ごと。
+# 画面効果は direction の interludes の区間（行の後の空き）。つなぎ（trans）は行と行の境目。
+# 同じ文・同じ書体・同じ時刻で「掛けない」を左に並べた等倍版。「使ったときの見え方を見てもらう材料」であって、部品を選別する試験ではない
+
+T6_SERIES = {
+    "A": ("decor", ["claw_scratches", "sigil", "watch_eye", "static_patch", "dust_beam"]),
+    "B": ("decor", ["ink_drips", "cracks", "speed_trail", "word_ticks", "colophon"]),
+    "C": ("decor", ["running_head", "glyph_body_lines", "text_rule", "type_scale", "big_punct"]),
+    "D": ("decor", ["leaders", "seal", "kamon", "seigaiha", "chochin"]),
+    "E": ("bg", ["failing_lamp", "corridor", "mold", "dead_trees", "scan_bars"]),
+    "F": ("cam", ["nervous", "dutch_snap", "read_pan", "tilt_kick"]),
+    "G": ("cam", ["card_flip", "shear_kick", "jump_cut", "rush_in"]),
+    "H": ("fx", ["subliminal", "signal_loss", "passing_shadow", "dust_scratches"]),
+}
+T7_SERIES = {
+    "A": ("scene", ["slam_stack", "quarter_turn", "swap_center", "zoom_dive", "flow_snap"]),
+    "B": ("scene", ["seesaw", "type_slam", "rhythm_cuts", "path_ride", "gear_words"]),
+    "C": ("scene", ["collide", "tumble", "reflow", "pad_grid"]),
+    "D": ("scene", ["cube", "cylinder", "flip_cards", "flip_board", "accordion"]),
+    "E": ("scene", ["flag", "ribbon", "origami", "zipper", "curtain"]),
+    "F": ("scene", ["fisheye", "perspective", "depth_stack", "wall", "slice_stack"]),
+    "G": ("scene", ["zoom_repeat", "mirror", "sideways", "shadow_play", "kaleido"]),
+    "H": ("trans", ["corner_swing_0", "corner_swing_1", "corner_swing_2", "corner_swing_3"]),
+}
+T6_ROW = {"decor": 2.4, "bg": 2.4, "cam": 3.0, "fx": 4.0, "scene": 3.4, "trans": 2.4}
+T6_TEXTS = [S1, S4, S2]
+T6_FIELD = {"decor": "decor", "bg": "bgfx", "cam": "camera", "scene": "scene"}
+T6_FX_LINE = 1.6         # 画面効果の行：字を出す秒数。残りが区間（効果がかかる空き）
+_TN = {"T6": T6_SERIES, "T7": T7_SERIES}
+
+
+def _t6_rows(group, names):
+    sec = T6_ROW[group]
+    lines = []
+    n_rows = len(names) + (1 if group == "trans" else 0)       # つなぎは境目が要るので、行を1つ多く
+    for i in range(n_rows):
+        t0 = 0.5 + i * sec
+        if group == "fx":
+            lines.append((T6_TEXTS[i % len(T6_TEXTS)], t0, t0 + T6_FX_LINE, t0 + T6_FX_LINE - 0.1))
+        else:
+            lines.append((T6_TEXTS[i % len(T6_TEXTS)], t0, t0 + sec, t0 + sec - 0.1))
+    return lines
+
+
+def _t6_direction(group, names, look_name, role, with_part):
+    base = {"role": role, "entrance": "cut", "tail": 60, "layout": "center"}
+    d = {"look": look_name, "lines": {}}
+    n_rows = len(names) + (1 if group == "trans" else 0)
+    for i in range(n_rows):
+        it = dict(base)
+        if with_part and group in T6_FIELD:
+            it[T6_FIELD[group]] = names[i]
+        if with_part and group == "trans" and i >= 1:
+            nm = names[i - 1]
+            it["trans"] = nm.rsplit("_", 1)[0]
+            it["trans_seed"] = int(nm.rsplit("_", 1)[1])
+        d["lines"][str(i + 1)] = it
+    if group == "fx" and with_part:
+        sec = T6_ROW["fx"]
+        d["interludes"] = [{"start": round(0.5 + i * sec + T6_FX_LINE + 0.05, 3), "end": round(0.5 + (i + 1) * sec - 0.05, 3), "kind": nm}
+                           for i, nm in enumerate(names)]
+    return d
+
+
+def _t6_duration(group, names):
+    lines = _t6_rows(group, names)
+    return (0.5 + len(names) * T6_ROW["fx"] + 0.3) if group == "fx" else lines[-1][2] + 1.0
+
+
+def _t6_label(group, nm):
+    import kinetic_deco
+    if group == "trans":
+        import kinetic_parts
+        base = nm.rsplit("_", 1)[0]
+        return f"trans/{base}（{kinetic_parts.info('trans', base)['note'][:12]}…）seed {nm.rsplit('_', 1)[1]}"
+    d = kinetic_deco.load_design(group, nm)
+    return f"{group}/{d['principle']}/{nm}（{d['label']}）"
+
+
+def _t6_series(tag, sym, group, names, look_tag, look_name, role, out_dir, table):
+    lines = _t6_rows(group, names)
+    dur = _t6_duration(group, names)
+    case = f"{tag}_{sym}_{look_tag}"
+    new = make_case(case, lines, dur, _t6_direction(group, names, look_name, role, True), out_dir=out_dir, root=out_dir, work_name=case)
+    old = make_case(case + "_なし", lines, dur, _t6_direction(group, names, look_name, role, False), out_dir=out_dir / "_なし", root=out_dir, work_name=case + "_なし")
+    side = out_dir / f"{tag}_{sym}_{look_tag}_並べ.mp4"
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(old), "-i", str(new), "-filter_complex", "[0:v][1:v]hstack=inputs=2[v]",
+                    "-map", "[v]", "-map", "1:a?", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20", "-c:a", "aac", str(side)], check=True)
+    for i, nm in enumerate(names):
+        t0 = lines[i + (1 if group == "trans" else 0)][1]
+        table.append((case, i, f"| {case} | {'境目' if group == 'trans' else '行'}{i + 1}（{t0:.1f}秒〜） | {_t6_label(group, nm)} | {'S1' if T6_TEXTS[i % 3] == S1 else 'S4' if T6_TEXTS[i % 3] == S4 else 'S2'} |"))
+    return [new, side]
+
+
+def tn(tag, out_dir=None, stills=False, series=None):
+    """T6（装飾・背景・カメラ・効果の増補 37 件）／T7（動きつき構図 14・立体・紙の変形 20・コーナースイング）のデモ。記号 A〜H。暗い地・白地。置き場 _work/_demo_T33/<tag>/"""
+    ser = _TN[tag]
+    out_dir = Path(out_dir or (DEMO_DIR / tag))
+    out_dir.mkdir(parents=True, exist_ok=True)
+    made, table = [], []
+    for look_tag, (look_name, role) in T3_LOOKS.items():
+        for sym, (group, names) in ser.items():
+            if series and sym not in series:
+                continue
+            made += _t6_series(tag, sym, group, names, look_tag, look_name, role, out_dir, table)
+    rows_path = out_dir / "_対応表_行.json"
+    keep = json.loads(rows_path.read_text(encoding="utf-8")) if rows_path.exists() else {}
+    for case, i, line in table:
+        keep[f"{case}|{i}"] = line
+    rows_path.write_text(json.dumps(keep, ensure_ascii=False, indent=0), encoding="utf-8")
+    table = [keep[k] for k in sorted(keep, key=lambda k: (k.split("|")[0].split("_")[2], k.split("|")[0].split("_")[1], int(k.split("|")[1])))]
+    what = ("装飾・背景・カメラ・効果の増補 37 件（kinetic_deco）" if tag == "T6" else "動きつき構図 14・立体・紙の変形 20（kinetic_scene）と、つなぎ corner_swing（4つの角）")
+    rowsec = ("装飾・背景 2.4 秒・カメラ 3.0 秒・画面効果は 4.0 秒（字が 1.6 秒、残りの空きが効果のかかる区間）" if tag == "T6"
+              else "scene の行 3.4 秒・つなぎ（H）は行 2.4 秒×5（境目 4 つ。trans_seed 0〜3 で角が変わる）")
+    (out_dir / "_対応表_見せない.md").write_text(
+        f"# {tag} の対応表（ユーザーには見せない）\n\n{what}。記号（A〜H）ごとに4〜5件を、行ごとに順に見せる。"
+        "「_並べ」は、左が同じ文・同じ時刻の「掛けない」、右が掛けた版（等倍。2160×1920）。\n\n"
+        "記号：" + "、".join(f"{k}＝{v[0]}" for k, v in ser.items()) + "\n\n"
+        f"地：暗い地＝demo-dark の heavy（角ゴ W9）、白地＝demo-white の heavy。文は S1・S4・S2 を順に使う（汎用の文だけ）。行の長さ：{rowsec}。\n\n"
+        "| ファイル | 行 | 部品 | 文 |\n|---|---|---|---|\n" + "\n".join(table) + "\n", encoding="utf-8")
+    return made
+
+
+def t6(out_dir=None, stills=False, series=None):
+    return tn("T6", out_dir, stills, series)
+
+
+def t7(out_dir=None, stills=False, series=None):
+    return tn("T7", out_dir, stills, series)
+
+
+def tn_measure(tag, out_dir=None, series=None):
+    """部品が画に出ているかと、1フレームの費用（ms）の測定（人に見せない）。部品あり・なしを同じ文・同じ時刻で、行（画面効果は区間。つなぎは境目の前後を含む行）の全フレーム（30fps）で比べ、
+    見える画素（RGB の差の最大値 2 以上）の割合の最大と、見えたフレームの数、フレームを描く時間（ms。あり・なしそれぞれの中央値と最大）を出す。結果は <tag>/_測定_見せない.md"""
+    import numpy as np
+    import time
+
+    ser = _TN[tag]
+    out_dir = Path(out_dir or (DEMO_DIR / tag))
+    out_dir.mkdir(parents=True, exist_ok=True)
+    rows = []
+    saved = kinetic.render_kinetic
+    try:
+        for look_tag, (look_name, role) in T3_LOOKS.items():
+            for sym, (group, names) in ser.items():
+                if series and sym not in series:
+                    continue
+                lines = _t6_rows(group, names)
+                dur = _t6_duration(group, names)
+                rens = {}
+                for with_ in (True, False):
+                    case = f"{tag}m_{sym}_{look_tag}_{'a' if with_ else 'n'}"
+                    cap = {}
+
+                    def fake(image_path, audio_path, plan, beats, style, output_path, progress=None, t_start=None, t_end=None, backgrounds=None, look=None, cap=cap):
+                        cap.update(image_path=image_path, plan=plan, beats=beats, style=style, backgrounds=backgrounds, look=look)
+                        return Path("/dev/null")
+
+                    kinetic.render_kinetic = fake
+                    make_case(case, lines, dur, _t6_direction(group, names, look_name, role, with_), out_dir=out_dir / "_測定の作業", root=out_dir / "_測定の作業", work_name=case)
+                    rens[with_] = kinetic.KineticRenderer(cap["image_path"], cap["plan"], cap["beats"], cap["style"], duration=dur, backgrounds=cap["backgrounds"], look=cap["look"])
+                for i, nm in enumerate(names):
+                    if group == "fx":
+                        t0, t1 = 0.5 + i * T6_ROW["fx"], 0.5 + (i + 1) * T6_ROW["fx"] - 0.03
+                    elif group == "trans":
+                        t0, t1 = lines[i][1] + lines[i][2] - lines[i][1] - 0.6, lines[i + 1][1] + 1.4          # 境目の 0.6 秒前から 1.4 秒後まで
+                    else:
+                        t0, t1 = lines[i][1], lines[i][2]
+                        if i == len(names) - 1:
+                            t1 = dur - 0.03
+                    vis, mx, md, nfr = 0, 0.0, 0, 0
+                    ton, toff = [], []
+                    for k in range(int(t0 * 30), int(t1 * 30)):
+                        t = k / 30.0
+                        c0 = time.perf_counter()
+                        fa = rens[True].frame_at(t)
+                        c1 = time.perf_counter()
+                        fb = rens[False].frame_at(t)
+                        c2 = time.perf_counter()
+                        ton.append((c1 - c0) * 1000)
+                        toff.append((c2 - c1) * 1000)
+                        a = np.asarray(fa.convert("RGB"), dtype=np.int16)
+                        b = np.asarray(fb.convert("RGB"), dtype=np.int16)
+                        d = np.abs(a - b).max(axis=2)
+                        r = float((d >= 2).mean() * 100)
+                        nfr += 1
+                        if r > 0.0:
+                            vis += 1
+                        mx = max(mx, r)
+                        md = max(md, int(d.max()))
+                    ton.sort()
+                    toff.sort()
+                    rows.append((group, nm, look_tag, nfr, vis, mx, md, ton[len(ton) // 2], toff[len(toff) // 2], ton[-1]))
+    finally:
+        kinetic.render_kinetic = saved
+    rows_path = out_dir / "_測定_行.json"
+    keep = json.loads(rows_path.read_text(encoding="utf-8")) if rows_path.exists() else {}
+    for r in rows:
+        keep[f"{r[0]}|{r[1]}|{r[2]}"] = list(r)
+    rows_path.write_text(json.dumps(keep, ensure_ascii=False, indent=0), encoding="utf-8")
+    rows = [tuple(v) for v in keep.values()]
+    names_all = {(r[0], r[1]) for r in rows}
+    lines_out = [f"# {tag} の測定（人に見せない）", "",
+                 "部品あり・なしを同じ文・同じ時刻で描き、行（画面効果は区間）の全フレーム（30fps）で RGB の差の最大値が 2 以上の画素の割合（見える %）を取った。"
+                 "見える%の最大が 0 の部品が「画に出ていない」。あわせて、frame_at 1枚を描く時間（ms）を、あり・なしそれぞれの中央値と、ありの最大で出した（差＝あり−なしの中央値。**測ったときの機械の負荷で変わる。判断はユーザー**）。", "",
+                 f"部品の数：{len(names_all)}。画に出ていない（どの地でも見えたフレームが 0）：{len([1 for k in names_all if all(x[4] == 0 for x in rows if (x[0], x[1]) == k)])} 件。", "",
+                 "| 群 | 部品 | 地 | 測ったフレーム数 | 見えたフレーム数 | 見える%の最大 | maxΔ | あり 中央値ms | なし 中央値ms | 差ms | あり 最大ms |", "|---|---|---|---|---|---|---|---|---|---|---|"]
+    for r in rows:
+        lines_out.append(f"| {r[0]} | {r[1]} | {r[2]} | {r[3]} | {r[4]} | {r[5]:.2f} | {r[6]} | {r[7]:.1f} | {r[8]:.1f} | {r[7] - r[8]:.1f} | {r[9]:.1f} |")
+    (out_dir / "_測定_見せない.md").write_text("\n".join(lines_out) + "\n", encoding="utf-8")
+    return rows
+
+
+def t6_measure(out_dir=None, series=None):
+    return tn_measure("T6", out_dir, series)
+
+
+def t7_measure(out_dir=None, series=None):
+    return tn_measure("T7", out_dir, series)
+
 def main():
     ap = argparse.ArgumentParser(description="部品のデモ動画を作る（本番と同じ描画の経路）")
-    ap.add_argument("demo", choices=["D1", "D2", "D1o", "D2o", "D3", "D3R", "D4", "D5", "D6", "D6-N", "D6-P", "C1", "C2", "K1", "K2", "K3", "T1", "T1F", "T1F-M", "T2", "T3", "T5"])
-    ap.add_argument("--series", help="T5 だけ：作る記号（例 A,B）。省略は全部")
-    ap.add_argument("--measure", action="store_true", help="T5 だけ：デモ動画は作らず、62 件が画に出ているかの測定だけを行う（T5/_測定_見せない.md）")
+    ap.add_argument("demo", choices=["D1", "D2", "D1o", "D2o", "D3", "D3R", "D4", "D5", "D6", "D6-N", "D6-P", "C1", "C2", "K1", "K2", "K3", "T1", "T1F", "T1F-M", "T2", "T3", "T5", "T6", "T7"])
+    ap.add_argument("--series", help="T5・T6 だけ：作る記号（例 A,B）。省略は全部")
+    ap.add_argument("--measure", action="store_true", help="T5・T6 だけ：デモ動画は作らず、画に出ているかの測定だけを行う（T5/_測定_見せない.md・T6/_測定_見せない.md）")
     ap.add_argument("--out", help="出力先（既定: _work/_demo_T33/<名前>/。D6-N・D6-P は _work/_demo_T33/_test_再生しない/<名前>/）")
     ap.add_argument("--stills", action="store_true", help="静止画一覧も作る")
     ap.add_argument("--no-trans-check", action="store_true",
@@ -1188,6 +1413,14 @@ def main():
             print(f"[DEMO] 測定 {len(rows)} 行")
             return
         for p in t5(args.out, args.stills, args.series.split(",") if args.series else None):
+            print(f"[DEMO] {p}")
+        return
+    if args.demo in ("T6", "T7"):
+        if args.measure:
+            rows = tn_measure(args.demo, args.out, args.series.split(",") if args.series else None)
+            print(f"[DEMO] 測定 {len(rows)} 行")
+            return
+        for p in tn(args.demo, args.out, args.stills, args.series.split(",") if args.series else None):
             print(f"[DEMO] {p}")
         return
     for p in {"D1": d1, "D2": d2, "D1o": d1o, "D2o": d2o, "D3": d3, "D3R": d3r, "D4": d4, "D5": d5, "D6": d6,

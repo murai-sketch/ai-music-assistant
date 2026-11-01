@@ -1,0 +1,9 @@
+{
+ "group": "bg",
+ "principle": "mold",
+ "name": "mold",
+ "label": "広がる染み",
+ "note": "縁から滲む染みがゆっくり広がる",
+ "source": "hrMold",
+ "params": {}
+}

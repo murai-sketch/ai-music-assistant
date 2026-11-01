@@ -1,0 +1,9 @@
+{
+ "group": "decor",
+ "principle": "watch_eye",
+ "name": "watch_eye",
+ "label": "見ている目",
+ "note": "隅の目が開き、言葉を目で追い、ときどきまばたきする",
+ "source": "hrWatchEye",
+ "params": {}
+}

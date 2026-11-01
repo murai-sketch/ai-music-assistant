@@ -1,0 +1,10 @@
+{
+ "group": "scene",
+ "kind": "motion",
+ "principle": "type_slam",
+ "name": "type_slam",
+ "label": "タイプ→スラム",
+ "note": "行全体を打ち込み、要の語だけが巨大に叩きつけられる",
+ "source": "knTypeSlam",
+ "params": {}
+}

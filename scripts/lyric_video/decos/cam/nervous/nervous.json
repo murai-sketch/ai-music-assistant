@@ -1,0 +1,10 @@
+{
+ "group": "cam",
+ "principle": "nervous",
+ "name": "nervous",
+ "label": "怯えた手持ち",
+ "note": "小さく揺れる手持ちに、ときどき身をすくめるような跳ねが入る",
+ "source": "hrNervous",
+ "params": {},
+ "fast": true
+}

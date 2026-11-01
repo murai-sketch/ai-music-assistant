@@ -1,0 +1,9 @@
+{
+ "group": "decor",
+ "principle": "word_ticks",
+ "name": "word_ticks",
+ "label": "語カウンター",
+ "note": "語が来るたびに1目盛りずつ埋まる小さな棒と、通しの数",
+ "source": "knWordTicks",
+ "params": {}
+}

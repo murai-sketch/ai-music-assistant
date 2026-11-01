@@ -1,0 +1,9 @@
+{
+ "group": "decor",
+ "principle": "claw_scratches",
+ "name": "claw_scratches",
+ "label": "引っ掻き傷",
+ "note": "言葉のまわりに、平行な爪痕が角から走る",
+ "source": "hrScratches",
+ "params": {}
+}

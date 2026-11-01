@@ -1,0 +1,10 @@
+{
+ "group": "fx",
+ "principle": "dust_scratches",
+ "name": "dust_scratches",
+ "label": "フィルム傷",
+ "note": "フィルムの縦傷と埃が、数コマだけ現れる",
+ "source": "dustScratches",
+ "params": {},
+ "fast": true
+}

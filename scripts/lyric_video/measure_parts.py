@@ -43,6 +43,7 @@ import numpy as np
 
 import kinetic
 import kinetic_fx
+import kinetic_deco
 import kinetic_layout
 import kinetic_motion
 import kinetic_parts
@@ -54,7 +55,7 @@ VISIBLE = 2     # 見える：RGB の差の最大値がこれ以上
 CLEAR = 24      # はっきり：これより大きい
 
 # 群 → (プランの項目, 「なし」の値)。値の入れ方が単純なものだけ。ここに無い群・部品は「測れない」
-FIELD = {"enter": ("entrance", "cut"), "hold": ("hold", None), "exit": ("exit", "swap"), "decor": ("decor", None),
+FIELD = {"enter": ("entrance", "cut"), "hold": ("hold", None), "exit": ("exit", "swap"), "decor": ("decor", None), "scene": ("scene", None),
          "layout": ("layout", "center"), "cam": ("camera", "still"), "under": ("under", None), "wipe": ("wipe", None)}
 # ワイプの「なし」は別の種類にする（全行が値を持つので None にできない）
 WIPE_OTHER = {"straight": "circle", "circle": "straight", "torn": "straight"}
@@ -179,7 +180,10 @@ class Meter:
             else:
                 return None
         elif group == "bg":
-            cut["bgfx"] = (name if name == "duotone" else f"pattern:{name}") if on else None
+            if kinetic_deco.is_deco("bg", name):
+                cut["bgfx"] = f"deco:{name}" if on else None        # 増補の背景の絵（direction の行の項目 bgfx）
+            else:
+                cut["bgfx"] = (name if name == "duotone" else f"pattern:{name}") if on else None
         elif group == "fx" and name == "flash":
             cut["flash"] = bool(on)
         elif group == "exit" and name == "erase":
@@ -222,7 +226,7 @@ class Meter:
         if group == "treat":
             return cut.get("texture") == name
         if group == "bg":
-            return cut.get("bgfx") == (name if name == "duotone" else f"pattern:{name}")
+            return cut.get("bgfx") == (f"deco:{name}" if kinetic_deco.is_deco("bg", name) else name if name == "duotone" else f"pattern:{name}")
         if group == "fx":
             return bool(cut.get("flash"))
         if group == "exit" and name == "erase":
@@ -261,6 +265,13 @@ class Meter:
             return [(f"保持 +{k * 0.1:.1f}秒", t0 + k * 0.1) for k in range(10)]
         if group == "hold":
             return [("入りの直後", cut["start"] + 0.1), ("止まっている間", cut["start"] + dur * 0.5)]
+        if group == "scene":
+            return [("0.4秒", cut["start"] + min(0.4, dur * 0.2)), ("1.0秒", cut["start"] + min(1.0, dur * 0.45)), ("止まっている間", cut["start"] + dur * 0.6)]
+        if group == "cam" and kinetic_deco.is_deco("cam", name):
+            # 増補のカメラ（画面全体）：行の頭・語のあたり・中ほど・終わり近く（語に合わせて動くものは前半に動く）
+            return [("行の頭 0.15秒", cut["start"] + 0.15), ("行の 0.6秒", cut["start"] + min(0.6, dur * 0.4)), ("止まっている間", cut["start"] + dur * 0.5)]
+        if group == "decor" and kinetic_deco.is_deco("decor", name):
+            return [("0.5秒", cut["start"] + min(0.5, dur * 0.3)), ("止まっている間", cut["start"] + dur * 0.6)]
         if group == "wipe":
             # 背景が替わる行の頭の 5 フレームがワイプ。p=0.4 と 0.8
             return [("ワイプの途中", cut["start"] + 2 / kinetic.FPS), ("ワイプの終わり近く", cut["start"] + 4 / kinetic.FPS)]
@@ -299,7 +310,16 @@ class Meter:
                 return False, "字が 96px 以上にならない長さの行（kasure は 96px 以上だけ）"
             if c.get("read_ink") and p_ == "fill":
                 return False, "ink を掛けている行"
-        if group == "cam" or (group == "bg" and name == "duotone"):
+        if group == "scene":
+            if (c.get("hold") or c.get("treat") or c.get("trans") or c.get("layout") not in ("center", "left", "right", "diagonal")
+                    or c.get("read_ink") or c.get("bouten")):
+                return False, "字の加工・保持・つなぎ・center 系でない構図の行（scene と一緒に使えない）"
+            if len(c.get("rows") or []) < 1 or c["end"] - c["start"] < 2.0:
+                return False, "行の長さが 2.0 秒未満"
+        deco = group in ("decor", "bg", "cam", "fx") and kinetic_deco.is_deco(group, name)
+        if deco:
+            pass        # 増補（kinetic_deco）は、背景が単色でも絵でも、テーマ付きでも掛かる
+        elif group == "cam" or (group == "bg" and name == "duotone"):
             # 背景カメラ・二色化は背景の画像に掛かる。背景が写真の行で測る（単色の行では見えない）
             if c["bg"] != "image":
                 return False, "背景が絵の行ではない（カメラ・二色化は背景の絵に掛かる）"
@@ -351,9 +371,11 @@ class Meter:
             return "skip", f"{label}: 測れない（仮付けに追加の指定が要る）"
         if group in FIELD and FIELD[group][1] == name:
             return "skip", f"{label}: 測れない（「なし」の値と同じ名前。差は出ない）"
+        if group == "fx" and kinetic_deco.is_deco("fx", name):
+            return "skip", f"{label}: 測れない（direction の interludes の区間が要る。デモ T6 の測定が、区間の全フレームで測る）"
         if group == "fx" and name != "flash":
             return "skip", f"{label}: 測れない（間奏の効果。間奏の区間で測る必要がある）"
-        if self.themed and group in BACKGROUND_GROUPS:
+        if self.themed and group in BACKGROUND_GROUPS and not kinetic_deco.is_deco(group, name):
             return "skip", f"{label}: 測れない（テーマ付きの曲の背景は単色で、{group} は画に出ない）"
         if group == "treat_design" and not self.themed:
             return "skip", f"{label}: 測れない（テーマの無い道には掛からない。字の加工はテーマ付きの direction の行の項目 treat で名指ししたときだけ）"
@@ -403,6 +425,47 @@ class Meter:
                     + ", ".join(f"{n} 見える{v:.2f}%／はっきり{c:.2f}%／maxΔ{m}" for n, v, c, m in vals))
             return judge(vals), text
         return "skip", f"{label}: 測れない（試した {len(stopped)} 行すべてで本番の検査が止めた：{stopped[0]}）"
+
+    def cost(self, group, name, rounds=3):
+        """1フレームあたりの費用（ms）。部品あり・なしを同じ行・同じ時刻で描き、時刻ごとの中央値の差を出す。戻り値 (状態, 文, 差の ms か None)。
+        測れない部品は理由を返す（落とさない）。描く時刻は times() と同じ（複数点の最大を『重い側』として併記）"""
+        label = f"{group}:{name}"
+        if group in BOUNDARY_GROUPS or group in NEEDS_VALUE_GROUPS or (group, name) in NEEDS_EXTRA:
+            return "skip", f"{label}: 費用は測れない（この道具で仮付けできない部品）", None
+        if group == "fx" and kinetic_deco.is_deco("fx", name):
+            return "skip", f"{label}: 費用は区間（interludes）が要るので、デモ T6 の測定側で測る", None
+        if self.themed and group in BACKGROUND_GROUPS and not kinetic_deco.is_deco(group, name):
+            return "skip", f"{label}: 費用は測れない（テーマ付きの曲では画に出ない）", None
+        cands, why = self.pick_cuts(group, name)
+        if not cands:
+            return "skip", f"{label}: 費用は測れない（測れる行が無い。満たさなかった条件：{why}）", None
+        import time
+
+        cut = cands[0][0]
+        idx = self.plan.index(cut)
+        on, off = copy.deepcopy(self.plan), copy.deepcopy(self.plan)
+        self.apply(group, name, on[idx], True)
+        self.apply(group, name, off[idx], False)
+        with contextlib.redirect_stdout(io.StringIO()):
+            ra, rb = self.renderer(on), self.renderer(off)
+        ts = [t for _n, t in self.times(group, name, cut)][:6]
+        rows = []
+        for t in ts:
+            ra.frame_at(t)
+            rb.frame_at(t)        # 1回目は準備（書体・キャッシュ）なので数えない
+        for t in ts:
+            a, b = [], []
+            for _ in range(rounds):
+                t0 = time.perf_counter()
+                ra.frame_at(t)
+                a.append((time.perf_counter() - t0) * 1000)
+                t0 = time.perf_counter()
+                rb.frame_at(t)
+                b.append((time.perf_counter() - t0) * 1000)
+            rows.append((sorted(a)[len(a) // 2], sorted(b)[len(b) // 2]))
+        d = [x - y for x, y in rows]
+        return "ok", (f"{label}（行#{cut['index']}）: あり {sum(x for x, _ in rows) / len(rows):.1f}ms／なし {sum(y for _, y in rows) / len(rows):.1f}ms／"
+                      f"差の平均 {sum(d) / len(d):.1f}ms・最大 {max(d):.1f}ms（{len(ts)} 時刻×{rounds} 回の中央値）"), sum(d) / len(d)
 
     def trans_pick(self, name):
         """([(行の位置, 仮付けか)…], 理由)。つなぎを掛けられる境目。プランで既に name を使っている境目 → 仮付けできる境目の順。
@@ -535,6 +598,7 @@ def main():
     ap.add_argument("--part", action="append", metavar="群:名前", help="測る部品（複数可）")
     ap.add_argument("--all", action="store_true", help="登録表の全部品を一巡して、0%% と測れないものを一覧で出す")
     ap.add_argument("--group", action="append", metavar="群", help="--all の対象を群に絞る（複数可）")
+    ap.add_argument("--cost", action="store_true", help="画に出ているかではなく、1フレームあたりの費用（ms。部品あり・なしの差）を測る")
     ap.add_argument("--look", metavar="テーマ名", help="direction.json が無い曲でテーマだけ使っているときのテーマ名")
     ap.add_argument("--duration", type=float, metavar="秒", help="曲の長さ（direction の曲で省くと最後の行の終わり + 6 秒）")
     args = ap.parse_args()
@@ -561,6 +625,16 @@ def main():
             return 2
         if (g, n) not in targets:
             targets.append((g, n))
+    if args.cost:
+        rows_ = []
+        for g, n in targets:
+            state, text, d = meter.cost(g, n)
+            print(f"[{state}] {text}")
+            if d is not None:
+                rows_.append((d, f"{g}:{n}"))
+        rows_.sort(reverse=True)
+        print(f"\n費用の差（ms/フレーム）：" + "、".join(f"{n} {d:.1f}" for d, n in rows_))
+        return 0
     summary = {"ok": [], "zero": [], "thin": [], "skip": [], "error": []}
     for g, n in targets:
         state, text = meter.measure(g, n)

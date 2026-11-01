@@ -1,0 +1,9 @@
+{
+ "group": "decor",
+ "principle": "glyph_body_lines",
+ "name": "glyph_body_lines",
+ "label": "字割り線",
+ "note": "言葉の上下から縁へ、字の枠の細い線を引く（字の枠は等分で近似）",
+ "source": "tyGlyphBody",
+ "params": {}
+}

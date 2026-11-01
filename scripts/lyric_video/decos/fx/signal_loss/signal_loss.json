@@ -1,0 +1,10 @@
+{
+ "group": "fx",
+ "principle": "signal_loss",
+ "name": "signal_loss",
+ "label": "映像の途切れ",
+ "note": "画面が裂け、黒の「NO SIGNAL」に落ち、下から巻き戻って戻る",
+ "source": "hrSignalLoss",
+ "params": {},
+ "fast": true
+}

@@ -1,0 +1,10 @@
+{
+ "group": "scene",
+ "kind": "motion",
+ "principle": "seesaw",
+ "name": "seesaw",
+ "label": "シーソー",
+ "note": "語が板の上に落ちるたびに板が傾いてばねで戻り、全部が乗ると水平になる",
+ "source": "knSeesaw",
+ "params": {}
+}

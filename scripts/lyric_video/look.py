@@ -274,7 +274,7 @@ def direction_path(cache_dir):
 import kinetic_parts as _parts   # noqa: E402（名前の表。定数だけで、他のモジュールを読み込まない）
 
 # 名前を持つ仕掛け（reveal・step・rule_in・soak・align_to_prev・keep_rows）は登録表の item 群から引く。残りは値や指定の項目
-LINE_ITEM_KEYS = {"voice", "tail", "end", "exit", "entrance", "layout", "hold", "decor",
+LINE_ITEM_KEYS = {"voice", "tail", "end", "exit", "entrance", "layout", "hold", "decor", "camera", "bgfx", "scene",
                   "role", "palette", "accent", "max_px", "tracking",
                   "impact", "land", "karaoke_land", "counter", "solo", "break_after", "min_px", "max_col_chars", "ink", "text_y",
                   "carry", "accent_rows", "row_roles", "row_lengths", "clear_cap", "karaoke_cap", "hidden", "bouten", "karaoke_at",
@@ -322,7 +322,7 @@ COUNTER_KEYS = {"count", "state", "rate", "enter", "break"}
 COUNTER_TOP_KEYS = {"appear", "voices"}
 APPEAR_KEYS = {"at", "after_line", "until_line", "at_fraction", "count", "rate"}
 INTERLUDE_KEYS = {"start", "after_line", "end", "until_line", "until", "kind", "zoom_peak", "zoom_ramp"}
-INTERLUDE_KINDS = ("duotone",)
+INTERLUDE_KINDS = ("duotone",) + _parts.names("fx", direction=True)   # 増補の画面効果（kinetic_deco の fx 群）は区間の中の完成した 1 枚にかかる。duotone は背景だけ
 COUNTER_MIN_CONTRAST = 4.5   # カウンター（副要素）の下限。最悪の背景（背景+10。明るい地は −10）に対して（設計書 §4）
 IMPACT_KEYS = ("overshoot", "land_frames", "undershoot", "glyph_shake_px", "zoom", "screen_shake_px")
 IMPACT_OPTIONAL_KEYS = ("ease",)    # 任意。縮み方（linear が既定／quad）
@@ -347,7 +347,7 @@ def _normalize_item(item, allowed, where):
             raise LookError(f"direction: {where} の項目 '{name}' が別名と重複しています")
         if name in ("tail", "end") and (isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0):
             raise LookError(f"direction: {where} の '{k}' は 0 以上の数値で書いてください")
-        if name in ("voice", "exit", "entrance", "layout", "hold", "decor", "role", "palette", "accent", "impact") and not isinstance(v, str):
+        if name in ("voice", "exit", "entrance", "layout", "hold", "decor", "camera", "bgfx", "scene", "role", "palette", "accent", "impact") and not isinstance(v, str):
             raise LookError(f"direction: {where} の '{k}' は文字列で書いてください")
         if name == "max_col_chars" and (isinstance(v, bool) or not isinstance(v, int)
                                         or not MAX_COL_CHARS_RANGE[0] <= v <= MAX_COL_CHARS_RANGE[1]):
@@ -909,6 +909,26 @@ def validate_direction(direction, n_lines, vdefaults, theme=None):
 
             if item["decor"] not in kinetic_parts.names("decor", direction=True):
                 raise LookError(f"direction: 行{n} の decor '{item['decor']}' は未対応です（{', '.join(kinetic_parts.names('decor', direction=True))}）")
+        if item.get("scene") is not None:
+            import kinetic_parts   # 名前の表（登録表）
+
+            if item["scene"] not in kinetic_parts.names("scene", direction=True):
+                raise LookError(f"direction: 行{n} の scene（動きつき構図・立体・紙の変形）'{item['scene']}' は未対応です（{', '.join(kinetic_parts.names('scene', direction=True))}）")
+            for bad_ in ("treat", "hold", "karaoke_at", "bouten", "ink", "carry", "col_lengths", "max_col_chars", "trans"):
+                if item.get(bad_) is not None:
+                    raise LookError(f"direction: 行{n} の scene は行の項目 {bad_} と一緒に使えません（scene の行は語ごとに行列で描く。字ごとの描き方・つなぎを通らない）")
+            if item.get("layout") not in (None, "center"):
+                raise LookError(f"direction: 行{n} の scene は構図 layout と一緒に使えません（書いたのは {item.get('layout')}。scene が置き場を決める）")
+            if item.get("entrance") not in (None, "cut"):
+                raise LookError(f"direction: 行{n} の scene は入り entrance と一緒に使えません（書いたのは {item.get('entrance')}。scene が出方を決める）")
+            if item.get("exit") not in (None, "swap", "fade"):
+                raise LookError(f"direction: 行{n} の scene は退場 exit と一緒に使えません（書いたのは {item.get('exit')}。scene が消え方を決める）")
+        for key_, grp_, what_ in (("camera", "cam", "カメラ（画面全体）"), ("bgfx", "bg", "背景の絵")):
+            if item.get(key_) is not None:
+                import kinetic_parts   # 名前の表（登録表）
+
+                if item[key_] not in kinetic_parts.names(grp_, direction=True):
+                    raise LookError(f"direction: 行{n} の {key_}（{what_}）'{item[key_]}' は未対応です（{', '.join(kinetic_parts.names(grp_, direction=True))}）")
         if item.get("col_lengths") is not None:
             cl_ = item["col_lengths"]
             if item.get("layout") != "vertical":

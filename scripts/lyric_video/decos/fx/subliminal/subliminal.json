@@ -1,0 +1,10 @@
+{
+ "group": "fx",
+ "principle": "subliminal",
+ "name": "subliminal",
+ "label": "サブリミナル",
+ "note": "画面全体が拡大・反転・差し色で1コマだけ入れ替わる",
+ "source": "hrSubliminal",
+ "params": {},
+ "fast": true
+}

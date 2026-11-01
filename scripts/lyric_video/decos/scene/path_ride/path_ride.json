@@ -1,0 +1,10 @@
+{
+ "group": "scene",
+ "kind": "motion",
+ "principle": "path_ride",
+ "name": "path_ride",
+ "label": "ループ軌道",
+ "note": "1字ずつが、直線から宙返りのループを描く軌道を走り抜ける",
+ "source": "knPathRide",
+ "params": {}
+}

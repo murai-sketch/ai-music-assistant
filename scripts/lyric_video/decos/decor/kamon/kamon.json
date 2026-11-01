@@ -1,0 +1,9 @@
+{
+ "group": "decor",
+ "principle": "kamon",
+ "name": "kamon",
+ "label": "家紋",
+ "note": "二重の輪の内側に、円と弧だけの紋を描く（5種のうち行ごとに1つ）",
+ "source": "kamon",
+ "params": {}
+}

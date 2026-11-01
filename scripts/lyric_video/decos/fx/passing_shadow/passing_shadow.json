@@ -1,0 +1,10 @@
+{
+ "group": "fx",
+ "principle": "passing_shadow",
+ "name": "passing_shadow",
+ "label": "横切る影",
+ "note": "背の高い暗い影が数コマで画面を横切る",
+ "source": "hrPassingShadow",
+ "params": {},
+ "fast": true
+}

@@ -1,0 +1,11 @@
+{
+ "group": "scene",
+ "kind": "surface",
+ "principle": "ribbon",
+ "name": "ribbon",
+ "label": "リボン",
+ "note": "波打つ帯に字が載り、両端は捻れて裏を見せる",
+ "source": "ribbon",
+ "params": {},
+ "overlaps": "W3 の字の変形 warp（baseline）・構図の原理 path の波と、字が波に沿う見え方が重なる"
+}

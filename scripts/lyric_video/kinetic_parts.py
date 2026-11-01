@@ -57,7 +57,7 @@ import sys
 from pathlib import Path
 
 GROUPS = ("layout", "enter", "hold", "exit", "decor", "treat", "bg", "cam", "fx", "trans", "points",
-          "under", "wipe", "item", "page", "layer", "design", "treat_design")
+          "under", "wipe", "item", "page", "layer", "design", "treat_design", "scene")
 # 構図の原理（kinetic_layout.PRINCIPLES と同じ。点検が見る）。意匠の置き場は layouts/<原理>/<意匠>.json
 PRINCIPLES = ("plate", "cell", "zone", "big_char", "strew", "path", "page")
 LAYOUT_DIR = Path(__file__).resolve().parent / "layouts"
@@ -94,7 +94,7 @@ def _p(since=_OWN, *, direction=True, status="採用", note="", where="", entran
 # つなぎ（trans 群）の採用 22 本。名前と並びは kinetic_trans.KINDS と同じ（点検が見る）
 _TRANS_ADOPTED = ("wipe_edge", "push", "cover", "uncover", "doors", "blinds", "checker", "blocks", "slice_shift",
                   "cell_feed", "rule_wipe", "strip_slam", "wipe_diagonal", "wipe_clock", "iris", "ink_blob",
-                  "zoom_through", "spin_out", "whip", "tiles_fall", "pixelate", "cube")
+                  "zoom_through", "spin_out", "whip", "tiles_fall", "pixelate", "cube", "corner_swing")
 _TRANS_NOTES = {
     "wipe_edge": "直線の境目が通り、境目に差し色の細線。背景の色面のワイプ（wipe 群）と違い、文字を含む完成フレーム同士",
     "push": "2枚が連なって送られる（画面を送る。page の送りは行を送る）",
@@ -118,6 +118,7 @@ _TRANS_NOTES = {
     "tiles_fall": "タイルに割れて落ちて替わる。マスは 120〜148px（13〜16 分割。大きいマスは落ちる暗い破片が明るい面を1フレームおきに覆って点滅になる）",
     "pixelate": "モザイクが粗くなって、戻ったら替わっている",
     "cube": "立方体が1面転がる（縦の帯を拡縮して遠近をつける。最も重い部品）",
+    "corner_swing": "画面の角を軸に、前の面が90度振れて抜け、今の面が反対側から振れて入る（コーナースイング）。spin_out は中心で回る。空いた所は地の色",
 }
 
 # 登録の順は、表に写す前の定義の順のまま（direction の検査の文に名前を並べるとき、前と同じ並びになる）
@@ -190,8 +191,6 @@ PARTS = {
                              note="ノイズで覆って切り替える（JIZURA の砂嵐カット）。ERPJ の grain と層が違う。ホラー寄りで、いまの曲に当てる世界観が無いので作っていない")),
             ("eyelid", _p(_JIZURA, direction=False, status="候補",
                           note="上下の瞼が閉じて開く（JIZURA のまばたき）。転換の真ん中で画面がほぼ黒になるので、点滅と読ませる時間の規則に照らしてから作る。いまは作っていない")),
-            ("corner_swing", _p(_JIZURA, direction=False, status="候補",
-                                note="画面の角を軸に四分の一回転（JIZURA のコーナースイング）。spin_out は中心で回る＝原理は別。第3段で重く、いまは作っていない")),
             ("stutter_cut", _p(_JIZURA, direction=False, status="見送り",
                                note="採らない：実装は 0.36 秒の間に4回のハードカット（1秒に換算して 10 回を超える明暗の変化）で、点滅の規則"
                                     "（1秒に3回以上の 0.10 以上の変化を出さない）に正面からぶつかる")),
@@ -216,6 +215,9 @@ PARTS = {
     # 字の加工の意匠（treats/<原理>/<意匠>.json）。名前は「原理/意匠」。JSON を足すと増える。direction では行の項目 treat: ["原理/意匠", …] で名指しする（1カット2つまで）。
     # 既存の部品を畳んだ6つ：edge/single（_look_stroke）・shadow/long（texture: long_shadow）・fill/kasure と fill/dots（ink）・mark/bouten（bouten）・warp/emphasis（emphasis）
     "treat_design": {f"{pr}/{dn}": _p(note="意匠の JSON（treats/）") for pr in TREAT_PRINCIPLES for dn in treat_design_names(pr)},
+    # 動きつき構図（kind: motion）と、立体・紙の変形（kind: surface）。decos/scene/<原理>/<意匠>.json（kinetic_scene）。direction の行の項目 scene で名指しする。
+    # この群の行は、今までの字ごとの描き方（_Cut.draw）を通らず、語ごとに行列で描く。構図の原理（layout 群）・字の加工・入り・保持・退場の名指しとは一緒に使えない
+    "scene": {},
     # 行の仕掛け：direction の行の項目で名指しする、名前を持つ仕掛け（look.LINE_ITEM_KEYS の名前はここから引く）。値の指定は表に入れない
     "item": {
         "reveal": _p(note="入りの切り抜き。字の枠の下端から持ち上がる／上端から下りる"),
@@ -253,6 +255,16 @@ for _ph in ("enter", "hold", "exit"):
     for _n in _km.design_names(_ph):
         _d = _km.load_design(_ph, _n)
         PARTS[_ph][_n] = _p(_JIZURA, note=f"{_d['label']}（{_d['principle']}）。{_d['note']}" + ("。点滅の規則に近い動き（自動の割り当てには入れない）" if _d["fast"] else ""))
+
+
+# 装飾・背景・カメラ・効果の増補（kinetic_deco）。意匠は decos/<群>/<原理>/<意匠>.json。名前は群の中で1つ。JSON を足すと増える。
+# direction で名指しできる：decor＝行の項目 decor／bg＝行の項目 bgfx／cam＝行の項目 camera（画面全体を動かす）／fx＝interludes の kind（区間の中だけ。画面全体にかける）
+import kinetic_deco as _kd
+
+for _g in _kd.GROUPS:
+    for _n in _kd.design_names(_g):
+        _d = _kd.load_design(_g, _n)
+        PARTS[_g][_n] = _p(_JIZURA, note=f"{_d['label']}（{_d['principle']}）。{_d['note']}" + ("。点滅の規則に近い動き（自動の割り当てには入れない）" if _d["fast"] else ""))
 
 
 # ---------------------------------------------------------------------------
@@ -529,6 +541,7 @@ def collect_used(cuts, items=None, interludes=(), points=(), *, has_direction=Fa
             base = _exit_base(ex)
             add("exit", base, t_exit, nm("exit"), by_default=(ex == "fade"))
         add("decor", c.get("decor"), t, nm("decor"))
+        add("scene", c.get("scene"), t, nm("scene"))
         add("treat", c.get("texture"), t, False)
         for ent_ in c.get("treat") or ():
             add("treat_design", ent_["name"], t, nm("treat"))
@@ -542,8 +555,8 @@ def collect_used(cuts, items=None, interludes=(), points=(), *, has_direction=Fa
             add("treat", "bouten", t, nm("bouten"))
         bgfx = c.get("bgfx")
         if bgfx:
-            add("bg", bgfx.split(":", 1)[1] if bgfx.startswith("pattern:") else bgfx, t, False)
-        add("cam", c.get("camera"), t, False)
+            add("bg", bgfx.split(":", 1)[1] if bgfx.startswith(("pattern:", "deco:")) else bgfx, t, nm("bgfx") if bgfx.startswith("deco:") else False)
+        add("cam", c.get("camera"), t, nm("camera"))
         if c.get("flash"):
             add("fx", "flash", c.get("land", t), False)
         add("under", c.get("under"), t, False)
@@ -797,11 +810,31 @@ def verify():
         dup = sorted(olds & set(kinetic_motion.design_names(ph)))
         if dup:
             bad.append(f"{ph}: W6 の意匠の名前が今までの名前と重なります {dup}")
+    import kinetic_deco
+
+    bad.extend(kinetic_deco.catalog_problems())
+    for g_ in kinetic_deco.GROUPS:
+        same(f"{g_} の増補（登録表の since=JIZURA で decos/{g_}/ のもの ＝ kinetic_deco の一覧）",
+             [n for n in names(g_) if n in kinetic_deco.design_names(g_)], kinetic_deco.design_names(g_))
+    old_decor = ("wall", "tunnel", "rings", "tape", "radial", "sparkle", "kanji")
+    old_bg = ("stripes", "dots", "rings", "checker", "waves", "halftone", "seigaiha", "duotone")
+    old_cam = tuple(kinetic.CAMERA_MOVES) + ("punch", "drift", "still")
+    old_fx = tuple(kinetic.INTERLUDE_EFFECTS) + ("flash",)
+    for g_, olds in (("decor", old_decor), ("bg", old_bg), ("cam", old_cam), ("fx", old_fx)):
+        dup = sorted(set(olds) & set(kinetic_deco.design_names(g_)))
+        if dup:
+            bad.append(f"{g_}: 増補の意匠の名前が今までの名前と重なります {dup}")
     for n in names("decor"):
-        if not hasattr(kinetic_fx.Decor, "_" + n):
+        if n not in kinetic_deco.design_names("decor") and not hasattr(kinetic_fx.Decor, "_" + n):
             bad.append(f"decor '{n}' に Decor._{n} がありません")
-    same("cam（kinetic.CAMERA_MOVES ＋ punch・drift・still）", names("cam"), tuple(kinetic.CAMERA_MOVES) + ("punch", "drift", "still"))
-    same("fx（間奏の効果）", [n for n in names("fx") if n != "flash"], kinetic.INTERLUDE_EFFECTS)
+    for k_ in ("camera", "bgfx"):
+        if k_ not in look.LINE_ITEM_KEYS:
+            bad.append(f"direction の行の項目 {k_} が look.LINE_ITEM_KEYS にありません")
+    miss_ = sorted(n for n in names("fx", direction=True) if n not in look.INTERLUDE_KINDS)
+    if miss_:
+        bad.append(f"fx（look.INTERLUDE_KINDS）: 表にあって許可リストに無い名前 {miss_}")
+    same("cam（kinetic.CAMERA_MOVES ＋ punch・drift・still ＋ 増補）", names("cam"), old_cam + kinetic_deco.design_names("cam"))
+    same("fx（間奏の効果 ＋ 増補）", [n for n in names("fx") if n != "flash"], tuple(kinetic.INTERLUDE_EFFECTS) + kinetic_deco.design_names("fx"))
     same("points（kinetic_points.KINDS）", names("points"), kinetic_points.KINDS)
     import kinetic_trans
 
@@ -814,7 +847,7 @@ def verify():
     if miss:
         bad.append(f"kinetic_trans.DEFAULT_SEC に無いつなぎ {miss}")
     for n in names("bg"):
-        if n != "duotone" and kinetic_bg.pattern_mask(n, 0.0, 0.0, 0) is None:
+        if n != "duotone" and n not in kinetic_deco.design_names("bg") and kinetic_bg.pattern_mask(n, 0.0, 0.0, 0) is None:
             bad.append(f"bg '{n}' が kinetic_bg.pattern_mask で None を返します（模様の実体がありません）")
     # direction の項目の置き場（look.py の許可リストが表から作られていること）
     for k_ in ("trans", "trans_sec", "trans_seed"):

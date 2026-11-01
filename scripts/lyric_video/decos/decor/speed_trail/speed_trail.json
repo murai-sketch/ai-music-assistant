@@ -1,0 +1,9 @@
+{
+ "group": "decor",
+ "principle": "speed_trail",
+ "name": "speed_trail",
+ "label": "追従スピード線",
+ "note": "言葉の後ろから速度線が流れ、言葉が動けば一緒に動く",
+ "source": "knSpeedTrail",
+ "params": {}
+}

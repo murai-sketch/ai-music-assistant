@@ -1,0 +1,9 @@
+{
+ "group": "decor",
+ "principle": "text_rule",
+ "name": "text_rule",
+ "label": "文字罫",
+ "note": "行の文字を小さく繰り返した罫が、上端と下端を逆向きに流れる",
+ "source": "tyTextRule",
+ "params": {}
+}

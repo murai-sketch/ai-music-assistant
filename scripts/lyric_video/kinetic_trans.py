@@ -38,7 +38,7 @@ import kinetic_points
 STAGE1 = ("wipe_edge", "push", "cover", "uncover", "doors", "blinds", "checker", "blocks", "slice_shift",
           "cell_feed", "rule_wipe", "strip_slam")
 STAGE2 = ("wipe_diagonal", "wipe_clock", "iris", "ink_blob")
-STAGE3 = ("zoom_through", "spin_out", "whip", "tiles_fall", "pixelate", "cube")
+STAGE3 = ("zoom_through", "spin_out", "whip", "tiles_fall", "pixelate", "cube", "corner_swing")
 KINDS = STAGE1 + STAGE2 + STAGE3
 
 # 部品ごとの長さ（秒）。**JIZURA の値（0.30〜0.50）を借りた仮の値**で、ERPJ の曲に合うかはデモで決める
@@ -46,7 +46,7 @@ DEFAULT_SEC = {
     "wipe_edge": 0.35, "push": 0.35, "cover": 0.35, "uncover": 0.35, "doors": 0.40, "blinds": 0.40, "checker": 0.45,
     "blocks": 0.40, "slice_shift": 0.35, "cell_feed": 0.50, "rule_wipe": 0.45, "strip_slam": 0.45,
     "wipe_diagonal": 0.35, "wipe_clock": 0.45, "iris": 0.40, "ink_blob": 0.50,
-    "zoom_through": 0.35, "spin_out": 0.45, "whip": 0.30, "tiles_fall": 0.50, "pixelate": 0.40, "cube": 0.45,
+    "zoom_through": 0.35, "spin_out": 0.45, "whip": 0.30, "tiles_fall": 0.50, "pixelate": 0.40, "cube": 0.45, "corner_swing": 0.42,
 }
 
 # つなぎの長さの範囲（秒）と、今のカットの長さに対する上限の割合。長さ＝clamp(部品の長さ, 下限, min(上限, カットの長さ × 割合))
@@ -179,6 +179,8 @@ def params(name, seed, k, size):
         return {"k": r.range(11, 17)}
     if name == "cube":
         return {"dir": 1 if r.chance(0.6) else -1}
+    if name == "corner_swing":
+        return {"c": r.int(0, 3)}
     raise ValueError(name)
 
 
@@ -1027,11 +1029,44 @@ def _cube(A, B, p, P, c):
     return out
 
 
+def _pivot_coef(size, px, py, angle_deg):
+    """点 (px, py) のまわりに画像を angle_deg 回す AFFINE の係数（出力 → 入力。回す向きは _affine_about_center と同じ）"""
+    th = math.radians(angle_deg)
+    cs, sn = math.cos(th), math.sin(th)
+    a, b, d, e = cs, sn, -sn, cs
+    return (a, b, px - (a * px + b * py), d, e, py - (d * px + e * py))
+
+
+def _corner_swing(A, B, p, P, c):
+    """前の面が画面の角を軸に90度振れて抜け、今の面が反対側から同じ角を軸に振れて入る（四分の一回転で次の行へ）。spin_out は中心で回る。
+    面が回って空いた所は地の色。縫い目に差し色の細線"""
+    W, H = A.size
+    cn = P["c"]
+    px = W if cn in (1, 2) else 0
+    py = 0 if cn >= 2 else H
+    sg = 1 if cn in (0, 2) else -1
+    e = _io_cubic(p)
+    bg0 = tuple(int(round(c.bg_prev[i] + (c.bg[i] - c.bg_prev[i]) * p)) for i in range(3))
+    out = Image.new("RGB", A.size, bg0)
+    full = Image.new("L", A.size, 255)
+    for im, ang, dark in ((B, -90 * sg * (1 - e), 0.35 * (1 - e)), (A, 90 * sg * e, 0.25 * e)):
+        coef = _pivot_coef(A.size, px, py, ang)
+        src = _darken(im, dark)
+        out = Image.composite(src.transform(A.size, Image.AFFINE, coef, Image.BILINEAR), out, full.transform(A.size, Image.AFFINE, coef, Image.BILINEAR))
+    lw = _lw(A.size, 0.006)
+    a = math.radians(90 * sg * e)
+    vy = -1 if py else 1          # 軸から画面の縦の辺が伸びる向き（下の角は上へ、上の角は下へ）
+    dx, dy = -math.sin(a) * vy * H, math.cos(a) * vy * H
+    col = tuple(int(bg0[i] + (c.accent[i] - bg0[i]) * _bell(p)) for i in range(3))
+    ImageDraw.Draw(out).line([(px, py), (px + dx, py + dy)], fill=col, width=lw)
+    return out
+
+
 _FUNCS = {
     "wipe_edge": _wipe_edge, "push": _push, "cover": _cover, "uncover": _uncover, "doors": _doors, "blinds": _blinds,
     "checker": _checker, "blocks": _blocks, "slice_shift": _slice_shift, "cell_feed": _cell_feed, "rule_wipe": _rule_wipe,
     "strip_slam": _strip_slam, "wipe_diagonal": _wipe_diagonal, "wipe_clock": _wipe_clock, "iris": _iris, "ink_blob": _ink_blob,
-    "zoom_through": _zoom_through, "spin_out": _spin_out, "whip": _whip, "tiles_fall": _tiles_fall, "pixelate": _pixelate, "cube": _cube,
+    "zoom_through": _zoom_through, "spin_out": _spin_out, "whip": _whip, "tiles_fall": _tiles_fall, "pixelate": _pixelate, "cube": _cube, "corner_swing": _corner_swing,
 }
 
 

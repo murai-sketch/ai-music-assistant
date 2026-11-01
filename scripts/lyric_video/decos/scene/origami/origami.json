@@ -1,0 +1,11 @@
+{
+ "group": "scene",
+ "kind": "surface",
+ "principle": "origami",
+ "name": "origami",
+ "label": "折り紙",
+ "note": "四角い紙の四隅を中央へ折った面（または扉）が、順に開いて字を見せる",
+ "source": "origami",
+ "params": {},
+ "overlaps": "つなぎの cover・uncover（面が覆う・どく）と、面が開く見え方が重なる"
+}

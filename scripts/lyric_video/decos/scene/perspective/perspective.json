@@ -1,0 +1,11 @@
+{
+ "group": "scene",
+ "kind": "surface",
+ "principle": "perspective",
+ "name": "perspective",
+ "label": "奥行き",
+ "note": "床に置いた行の奥へ、同じ行が遠近で縮みながら続いていく",
+ "source": "perspective",
+ "params": {},
+ "overlaps": "既存のカメラ（push_in・pull_out）の寄り引きとは別（字の複写が縮んで続く）。構図の原理 path の階段と並びが似る"
+}

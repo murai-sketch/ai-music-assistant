@@ -1,0 +1,9 @@
+{
+ "group": "decor",
+ "principle": "seal",
+ "name": "seal",
+ "label": "落款",
+ "note": "言葉の字を1つ彫った赤い印を、そばに押す",
+ "source": "seal",
+ "params": {}
+}

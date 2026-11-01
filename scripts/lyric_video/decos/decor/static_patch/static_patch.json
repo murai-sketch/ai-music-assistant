@@ -1,0 +1,10 @@
+{
+ "group": "decor",
+ "principle": "static_patch",
+ "name": "static_patch",
+ "label": "砂嵐の欠片",
+ "note": "画面の縁に、小さな砂嵐の四角が 24Hz 以下でちらつく",
+ "source": "hrStaticPatch",
+ "params": {},
+ "fast": true
+}

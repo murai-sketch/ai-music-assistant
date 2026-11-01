@@ -1,0 +1,10 @@
+{
+ "group": "scene",
+ "kind": "motion",
+ "principle": "reflow",
+ "name": "reflow",
+ "label": "縦から横へ",
+ "note": "縦組みの字が、弧を描いて回りながら横組みの位置へ組み替わる",
+ "source": "knReflow",
+ "params": {}
+}

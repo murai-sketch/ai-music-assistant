@@ -1,0 +1,11 @@
+{
+ "group": "scene",
+ "kind": "surface",
+ "principle": "cylinder",
+ "name": "cylinder",
+ "label": "円筒",
+ "note": "行が円筒の正面に巻かれて字が円周に沿って縮んで回り、上下に同じ行の輪が回る",
+ "source": "cylinder",
+ "params": {},
+ "overlaps": "字が円周で縮む見え方は、W6 の入り・退場（turn・fold）の横伸縮と重なる"
+}

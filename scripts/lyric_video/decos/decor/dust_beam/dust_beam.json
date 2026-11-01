@@ -1,0 +1,9 @@
+{
+ "group": "decor",
+ "principle": "dust_beam",
+ "name": "dust_beam",
+ "label": "光の筋と埃",
+ "note": "高い窓からの斜めの光の帯に、埃が漂う",
+ "source": "hrDustBeam",
+ "params": {}
+}

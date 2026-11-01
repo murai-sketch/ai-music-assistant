@@ -1,0 +1,9 @@
+{
+ "group": "decor",
+ "principle": "running_head",
+ "name": "running_head",
+ "label": "柱とノンブル",
+ "note": "上端に行の番号と本文、下端に通しのページ番号",
+ "source": "tyRunningHead",
+ "params": {}
+}

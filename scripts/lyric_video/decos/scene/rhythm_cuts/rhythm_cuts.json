@@ -1,0 +1,10 @@
+{
+ "group": "scene",
+ "kind": "motion",
+ "principle": "rhythm_cuts",
+ "name": "rhythm_cuts",
+ "label": "語のカット割り",
+ "note": "語ごとに画角（巨大・縦・小さく・はみ出し・帯・傾き）が切り替わり、最後に行が整う",
+ "source": "knRhythmCuts",
+ "params": {}
+}

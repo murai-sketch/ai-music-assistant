@@ -1,0 +1,10 @@
+{
+ "group": "scene",
+ "kind": "motion",
+ "principle": "pad_grid",
+ "name": "pad_grid",
+ "label": "パッド",
+ "note": "語がパッドの格子に1つずつ入り、叩かれた瞬間に面が光って減衰する",
+ "source": "knPadGrid",
+ "params": {}
+}

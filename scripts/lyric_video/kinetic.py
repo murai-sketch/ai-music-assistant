@@ -46,6 +46,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFo
 
 import kinetic_auto
 import kinetic_bg
+import kinetic_deco
 import kinetic_fx
 import kinetic_layout
 import kinetic_parts
@@ -54,6 +55,7 @@ import kinetic_trans
 import kinetic_treat
 import kinetic_motion
 import kinetic_motion_rt
+import kinetic_scene
 import kinetic_vertical
 
 VIDEO_SIZE = (1080, 1920)
@@ -3344,6 +3346,19 @@ class _Background:
 
     def frame(self, mode, t, cam, cut=None, image=None):
         """cut（その時点のカット設計）の bgfx / bg_image があれば背景に反映する。"""
+        im = self._frame_base(mode, t, cam, cut, image)
+        bgfx = (cut.get("bgfx") or "") if cut else ""
+        if bgfx.startswith("deco:") and not image:
+            # 増補の背景の絵（kinetic_deco。direction の行の項目 bgfx）。単色の行は行の色、絵の行は暗い地とみなして重ねる
+            if mode == "image":
+                bg_c, fg_c, ac_c = (16, 16, 20), (255, 255, 255), _hex(self.palette[cut["index"] % len(self.palette)][3])
+            else:
+                _bg, _tx, _st, _ac = self.palette[mode]
+                bg_c, fg_c, ac_c = _hex(_bg), _hex(_tx), _hex(_ac)
+            im = kinetic_deco.draw_bg(bgfx[5:], im, _shared_sprites().fonts, t, cut["start"], cut, fg_c, bg_c, ac_c)
+        return im
+
+    def _frame_base(self, mode, t, cam, cut=None, image=None):
         bgfx = cut.get("bgfx") if cut else None
         if mode == "image":
             im = self.image_at(t, cam, image or (cut.get("bg_image") if cut else None))
@@ -3454,6 +3469,8 @@ def _smooth(u):
 
 def camera_move(name, u, since_land, index):
     """背景カメラ: (寄り, 横位置-1..1, 縦位置-1..1, 傾き度)"""
+    if kinetic_deco.is_deco("cam", name):
+        return (1.05, 0.0, 0.0, 0.0)      # 増補のカメラは画面全体を動かす（_foreground の最後）。背景の絵の窓は still と同じ
     s = _smooth(u)
     side = 1 if index % 2 else -1
     if name == "push_in":
@@ -3594,6 +3611,9 @@ class KineticRenderer:
         self.look_notes = []
         self.theme = (look or {}).get("theme")
         self.themed = self.theme is not None
+        self._scene_fonts = {}           # scene の行の書体（行の位置 → 書体）
+        self._deco_bg_on = False         # 増補の背景の絵（bgfx: deco:）を持つ行がある（テーマ付きの曲）
+        self._deco_fx_spans = False      # 増補の画面効果（interludes の kind）を持つ区間がある（テーマ付きの曲）
         if any(c.get("hidden") for c in plan):
             plan = [c for c in plan if not c.get("hidden")]
             plan = self._extend_last_cut(plan, duration)   # 差し替えは starts・shot_span・find_interludes・_Cut の生成より前
@@ -3789,8 +3809,8 @@ class KineticRenderer:
         L, R, T, B = float(sa["left"]), float(sa["right"]), float(sa["top"]), float(sa["bottom"])
         corner = sa.get("corner")
         for j, (c, o) in enumerate(zip(self.plan, self.cuts)):
-            if not o.glyphs:
-                continue
+            if not o.glyphs or c.get("scene"):
+                continue          # scene の行は語ごとに行列で描く（自分の置き場）。読み字の安全域は、デモ・測定が描いた外接矩形で見る（_Cut の字の置き方を通らない）
             k0 = int(math.ceil((c["start"] - 0.2) * FPS - 1e-9))
             k1 = int(math.ceil(self.shown_until[j] * FPS - 1e-9))
             if self._scan_range is not None:
@@ -5465,6 +5485,8 @@ class KineticRenderer:
                 raise LookError(f"interludes: 区間が空です（{t0:.2f}〜{t1:.2f}秒）")
             self.interlude_spans.append({"t0": t0, "t1": t1, "kind": it.get("kind", "duotone"), "to_end": to_end,
                                          "zoom_peak": it.get("zoom_peak"), "zoom_ramp": it.get("zoom_ramp")})
+        self._deco_fx_spans = any(kinetic_deco.is_deco("fx", sp["kind"]) for sp in self.interlude_spans)
+        self._deco_bg_on = any((c.get("bgfx") or "").startswith("deco:") for c in plan)
 
     def _look_context(self, c):
         import look as look_mod
@@ -5574,8 +5596,8 @@ class KineticRenderer:
 
     def _themed_interlude(self, frame, t):
         sp, st = self._interlude_at(t)
-        if sp is None or st <= 0.01:
-            return frame
+        if sp is None or st <= 0.01 or kinetic_deco.is_deco("fx", sp["kind"]):
+            return frame          # 増補の画面効果は背景ではなく完成した 1 枚にかける（_deco_fx）
         # 拍の弾み（beat_amt）は使わない。走査線なし（グリッチを使わない）
         return apply_interlude_effect(frame, sp["kind"], st, t, 0, 0.0, self._duotone_colors(t), scanlines=False)
 
@@ -5583,7 +5605,7 @@ class KineticRenderer:
         """間奏の duotone をかけた後の、背景の1画素の色（lift ＝ 紙の微粒子でずれた分。比が下がる側へ ±10。暗い地は +10、明るい地は −10）。効果の外では背景色（＋lift）そのまま"""
         px = np.array([min(max(int(round(v)) + lift, 0), 255) for v in self.bg_color_at(t)], dtype=np.float32)
         sp, st = self._interlude_at(t)
-        if sp is None or st <= 0.01:
+        if sp is None or st <= 0.01 or kinetic_deco.is_deco("fx", sp["kind"]):
             return tuple(int(v) for v in px)
         dark = np.array(_hex(self._duotone_colors(t)[0]), dtype=np.float32)
         light = np.array(_hex(self._duotone_colors(t)[1]), dtype=np.float32)
@@ -5703,10 +5725,40 @@ class KineticRenderer:
             bgf = self._themed_background(t)
             if self._backdrops is not None:
                 bgf = self._backdrops.apply(bgf, t)
+            bgf = self._deco_background(bgf, t)
             frame = self._themed_interlude(bgf, t)
         else:
             frame = self._plain_background(t, bg_cam)
-        return self._foreground(frame, t, bg_cam, g_zoom, sx, sy, no_flash)
+        frame = self._foreground(frame, t, bg_cam, g_zoom, sx, sy, no_flash)
+        return self._deco_fx(frame, t)
+
+    def _deco_background(self, frame, t):
+        """テーマ付きの曲の背景（単色＋紙の粒＋質感）に、増補の背景の絵（kinetic_deco。行の項目 bgfx）を重ねる。bgfx の無い曲は何も通らない"""
+        if not self._deco_bg_on:
+            return frame
+        k = bisect.bisect_right(self.starts, t) - 1
+        if k < 0:
+            return frame
+        c = self.plan[k]
+        bgfx = c.get("bgfx") or ""
+        if not bgfx.startswith("deco:") or not (t <= c["end"] or k in self._active(t)):
+            return frame
+        k0 = k
+        while k0 > 0 and (self.plan[k0 - 1].get("bgfx") or "") == bgfx and abs(self.plan[k0 - 1]["end"] - self.plan[k0]["start"]) < 0.06:
+            k0 -= 1
+        pal = self.theme["palettes"][c["bg"]]
+        return kinetic_deco.draw_bg(bgfx[5:], frame, self.sprites.fonts, t, self.plan[k0]["start"], c, _hex(pal["text"]),
+                                    tuple(int(round(v)) for v in self.bg_color_at(t)), _hex(pal.get("accent", pal["text"])))
+
+    def _deco_fx(self, frame, t):
+        """direction の interludes の kind に増補の画面効果（kinetic_deco の fx 群）を書いた区間の中だけ、完成した 1 枚にかける。書いていない曲は何も通らない"""
+        if not self._deco_fx_spans:
+            return frame
+        sp, st = self._interlude_at(t)
+        if sp is None or st <= 0.01 or not kinetic_deco.is_deco("fx", sp["kind"]):
+            return frame
+        return kinetic_deco.apply_fx(sp["kind"], frame, st, t, sp["t0"], self.sprites.fonts, tuple(int(round(v)) for v in self.text_color_at(t)),
+                                     tuple(int(round(v)) for v in self.bg_color_at(t)), _hex(self.theme["palettes"][self.plan[max(0, self._switch_index(t))]["bg"]].get("accent", "#FFFFFF")))
 
     # --- 場面のつなぎ（カット間の転換。direction の行の項目 trans） ---
 
@@ -6180,13 +6232,41 @@ class KineticRenderer:
             frame = Image.composite(frame, old, mask)
         return frame
 
+    def _scene_font(self, j):
+        """scene の行の書体（テーマ付きは行の役の書体、従来の経路は強さに合う書体）。行ごとに 1 回"""
+        hit = self._scene_fonts.get(j)
+        if hit is None:
+            c = self.plan[j]
+            hit = self._look_context(c)["font"] if self.themed else (FONT_QUIET if c["level"] == 1 else FONT_HEAVY)
+            self._scene_fonts[j] = hit
+        return hit
+
+    def _draw_scene(self, frame, j, t):
+        c = self.plan[j]
+        text_color, _stroke, accent = self.cuts[j].colors
+        tl = self._cut_time(j, t) - c["start"]
+        if tl < -0.2:
+            return
+        kinetic_scene.draw_scene(c["scene"], frame, self.sprites.fonts, c, max(tl, 0.0), max(c["end"] - c["start"], 0.1), _hex(text_color), _hex(accent),
+                                 self._deco_bg(j, t), self._scene_font(j))
+
+    def _deco_bg(self, j, t):
+        """増補の装飾・背景の絵が読む背景色（RGB）。テーマ付きは時刻の背景色、従来の経路は単色の行の色（背景が絵の行は暗い色で代用）"""
+        if self.themed:
+            return tuple(int(round(v)) for v in self.bg_color_at(t))
+        pb = self.cuts[j].palette_bg
+        return _hex(pb) if isinstance(pb, str) else (tuple(pb) if pb else (16, 16, 20))
+
     def _foreground(self, frame, t, bg_cam, g_zoom, sx, sy, no_flash=False):
         active = self._active(t)
         if self._backs:
             self._draw_back(frame, t, active)    # 裏写り（C2）。背景のすぐ上、decor・点の層・読み字より下
         for j in active:
             text_color, _stroke, accent = self.cuts[j].colors
-            self.decor.draw(frame, self.plan[j], self._cut_time(j, t), _hex(text_color), _hex(accent), bg_cam)
+            dctx = None
+            if kinetic_deco.is_deco("decor", self.plan[j].get("decor")):
+                dctx = {"bg": self._deco_bg(j, t), "rect": self._screen_rect(self.cuts[j]) if self.cuts[j].glyphs else None}
+            self.decor.draw(frame, self.plan[j], self._cut_time(j, t), _hex(text_color), _hex(accent), bg_cam, dctx)
         if self.halftone:
             color_ = tuple(int(round(v)) for v in self.palette_color_at(t, self.theme.get("points_color", "text")))
             kinetic_points.render_halftone(frame, t, color_, self.halftone)   # 網点。点の層の下
@@ -6213,7 +6293,9 @@ class KineticRenderer:
             if self._soak_sung:
                 self._draw_soak_sung(frame, j, t)
             en = self._page_enter(j, t) if self._page_of else 1.0
-            if en < 1.0:
+            if self.plan[j].get("scene"):
+                self._draw_scene(frame, j, t)       # 動きつき構図・立体・紙の変形（kinetic_scene）。字ごとの描き方（_Cut.draw）を通らない
+            elif en < 1.0:
                 self.cuts[j].draw(frame, self._cut_time(j, t), self.sprites, bg_cam, dim=en, alpha_step=100)
             else:
                 self.cuts[j].draw(frame, self._cut_time(j, t), self.sprites, bg_cam)
@@ -6228,6 +6310,21 @@ class KineticRenderer:
                     frame = Image.blend(frame, white, 0.7 if df < 1 else 0.3)
         if grain > 0:
             frame = kinetic_fx.apply_grain(frame, t, grain)
+        pose = self._deco_pose(t, active)
+        if pose is not None:
+            # 増補のカメラ（画面全体）。寄り・揺れ（g_zoom・sx・sy）の変換と1回にまとめて写す（2回に分けると、2回ぼやける）
+            W, H = VIDEO_SIZE
+            Z = np.eye(3)
+            if g_zoom > 1.0005 or sx or sy:
+                z = self._screen_zoom(g_zoom, sx, sy)
+                a = 1 / z
+                Z = np.array([[a, 0, W / 2 - a * W / 2 - sx / z], [0, a, H / 2 - a * H / 2 - sy / z], [0, 0, 1.0]])
+            M = Z @ kinetic_deco.pose_inverse(pose)
+            frame = frame.transform(VIDEO_SIZE, Image.AFFINE, (M[0, 0], M[0, 1], M[0, 2], M[1, 0], M[1, 1], M[1, 2]), resample=Image.BILINEAR,
+                                    fillcolor=tuple(pose.get("fill") or (0, 0, 0)))
+            if pose["blur"] > 0.4:
+                frame = frame.filter(ImageFilter.GaussianBlur(pose["blur"]))
+            return frame
         if g_zoom > 1.0005 or sx or sy:
             W, H = VIDEO_SIZE
             z = self._screen_zoom(g_zoom, sx, sy)
@@ -6236,6 +6333,14 @@ class KineticRenderer:
             f0 = H / 2 - a * H / 2 - sy / z
             frame = frame.transform(VIDEO_SIZE, Image.AFFINE, (a, 0, c0, 0, a, f0), resample=Image.BILINEAR)
         return frame
+
+    def _deco_pose(self, t, active):
+        """増補のカメラ（画面全体）の姿勢。今描いているカットのうち、camera に増補の名前を持つ最後のカット。無ければ None"""
+        for j in reversed(active):
+            c = self.plan[j]
+            if kinetic_deco.is_deco("cam", c.get("camera")):
+                return kinetic_deco.cam_pose(c["camera"], c, max(t - c["start"], 0.0), max(c["end"] - c["start"], 0.1))
+        return None
 
 
 def render_kinetic(image_path, audio_path, plan, beats, style, output_path, progress=None,
@@ -6617,6 +6722,7 @@ def apply_direction(plan, direction, vdefaults, alignment=None, words=None, use_
 
     for i, (c, it) in enumerate(zip(plan, items)):
         c.pop("layout_design", None)       # 構図の原理の意匠（書いた行だけプランに入れる）
+        c.pop("scene", None)               # 動きつき構図・立体・紙の変形（書いた行だけプランに入れる）
         c.pop("treat", None)               # 字の加工の意匠（書いた行だけプランに入れる。PLAN_VERSION は上げない）
         c.update({"decor": None, "texture": None, "hold": None, "exit": None, "under": None, "bgfx": None,
                   "wipe": "straight", "emphasis": False, "koma": 0, "flash": False,
@@ -6655,6 +6761,12 @@ def apply_direction(plan, direction, vdefaults, alignment=None, words=None, use_
             c["soak"] = {k: (v if k != "from" else float(v)) for k, v in it["soak"].items()}     # 歌っている行の染み込み（T39 回2）
         if it.get("decor") is not None:
             c["decor"] = it["decor"]
+        if it.get("scene") is not None:
+            c["scene"] = it["scene"]             # 動きつき構図・立体・紙の変形（kinetic_scene の scene 群。書いた行だけ）
+        if it.get("camera") is not None:
+            c["camera"] = it["camera"]           # 増補のカメラ（画面全体。kinetic_deco の cam 群。書いた行だけ）
+        if it.get("bgfx") is not None:
+            c["bgfx"] = "deco:" + it["bgfx"]     # 増補の背景の絵（kinetic_deco の bg 群。書いた行だけ）
         if it.get("text_y") is not None:
             c["text_y"] = float(it["text_y"])    # 文字の中心位置（画面の高さに対する割合。既定 0.5。点の層の下で読み字を下寄りに置く等）
         if it.get("align_to_prev"):

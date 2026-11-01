@@ -1,0 +1,9 @@
+{
+ "group": "bg",
+ "principle": "scan_bars",
+ "name": "scan_bars",
+ "label": "走査線の帯",
+ "note": "薄い走査の帯が、ゆっくり下へ流れる",
+ "source": "scanBars",
+ "params": {}
+}

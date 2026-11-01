@@ -1,0 +1,9 @@
+{
+ "group": "decor",
+ "principle": "type_scale",
+ "name": "type_scale",
+ "label": "級数見本",
+ "note": "行の鍵の字を、5つの大きさで同じ基線に並べて級数を添える",
+ "source": "tyTypeScale",
+ "params": {}
+}

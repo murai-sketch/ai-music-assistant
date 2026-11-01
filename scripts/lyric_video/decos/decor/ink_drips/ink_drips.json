@@ -1,0 +1,9 @@
+{
+ "group": "decor",
+ "principle": "ink_drips",
+ "name": "ink_drips",
+ "label": "垂れる墨",
+ "note": "画面の上端から墨がゆっくり垂れる",
+ "source": "hrDrips",
+ "params": {}
+}

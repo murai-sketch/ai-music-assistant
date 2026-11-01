@@ -1,0 +1,11 @@
+{
+ "group": "scene",
+ "kind": "surface",
+ "principle": "depth_stack",
+ "name": "depth_stack",
+ "label": "奥行き重ね",
+ "note": "行の輪郭が、消失点へ向かって小さく重なって続く",
+ "source": "depthStack",
+ "params": {},
+ "overlaps": "W3 の字の加工 edge/echo・shadow/stack（複写を重ねる）と見え方が重なる"
+}

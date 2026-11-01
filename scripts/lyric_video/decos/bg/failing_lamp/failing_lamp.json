@@ -1,0 +1,10 @@
+{
+ "group": "bg",
+ "principle": "failing_lamp",
+ "name": "failing_lamp",
+ "label": "切れかけの灯",
+ "note": "天井の灯の明かりと周辺の暗がり。灯は 24Hz 以下の時計でときどき途切れる",
+ "source": "hrFailingLamp",
+ "params": {},
+ "fast": true
+}

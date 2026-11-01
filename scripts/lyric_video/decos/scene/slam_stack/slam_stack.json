@@ -1,0 +1,10 @@
+{
+ "group": "scene",
+ "kind": "motion",
+ "principle": "slam_stack",
+ "name": "slam_stack",
+ "label": "積み上げ",
+ "note": "語が時刻ごとに画面中央へ叩き込まれ、前の語を押し上げて積まれていく",
+ "source": "knSlamStack",
+ "params": {}
+}

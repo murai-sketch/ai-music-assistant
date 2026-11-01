@@ -1,0 +1,10 @@
+{
+ "group": "scene",
+ "kind": "motion",
+ "principle": "zoom_dive",
+ "name": "zoom_dive",
+ "label": "文字へ潜る",
+ "note": "前の語が焦点の字を中心に膨らんで画面を呑み、新しい語が奥から現れる",
+ "source": "knZoomDive",
+ "params": {}
+}

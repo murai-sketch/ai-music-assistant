@@ -1,0 +1,10 @@
+{
+ "group": "scene",
+ "kind": "motion",
+ "principle": "tumble",
+ "name": "tumble",
+ "label": "箱転がし",
+ "note": "語を入れた箱が右から4分の1回転ずつ転がり込み、床に着いて潰れる",
+ "source": "knTumble",
+ "params": {}
+}
