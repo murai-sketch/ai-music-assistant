@@ -34,7 +34,7 @@ look.py
     "lines": {"1": {...}, "5-8": {...}}  # 行番号（1始まり）または範囲。同じ行に複数当たれば後勝ち
   }
   行の項目: voice / tail（秒）/ end（絶対時刻で固定）/ exit（swap・fade・fade:<秒>・fall 等）/ entrance / layout（center・left・right・vertical・diagonal・arc、または構図の原理 plate・cell・zone・big_char・strew・path・page。原理を書いた行は同じ名前の項目に意匠名：{"layout": "plate", "plate": "tanzaku"}。意匠は layouts/<原理>/<意匠>.json）/ treat（字の加工。名前「原理/意匠」の配列で最大2つ：edge 縁・shadow 影・fill 面の塗り・mark 線と面・warp 字ごとの変形。字を指す意匠だけ {"name": "mark/circle", "at": 3}（1始まり。"key" は鍵の字）。意匠は treats/<原理>/<意匠>.json。テーマ付きの曲だけ）/ hold / decor /
-            role（書体の役）/ palette（配色の名前）/ accent（none・key_word・fill・outline・glow・rows）/ accent_rows（rows のとき差し色にする段）/ row_roles（縦組みの行だけ。段ごとの書体の役）/ row_lengths（横組みの行だけ。段の字数＝全角スペースを除いた字数。全角スペースは段の中なら 0.5字の空き・切れ目なら無し。半角スペースなど・欧文の行には書けない）/ clear_cap（読み字の周りの点の被覆の上限 0.05〜0.25。既定 0.25）/ align_to_prev（true だけ。この行の先頭字の中心 x を前の行の先頭字の x にそろえる。両方が横組み・1段・center・傾いていない・同じ大きさのときだけ。そろうのは静止位置だけ：入りの動き・slam の寄りの瞬間・前の行が動く場合は対象外）/ max_px / tracking（役の値の行ごとの上書き）
+            role（書体の役）/ palette（配色の名前）/ accent（none・key_word・fill・outline・glow・rows）/ accent_rows（rows のとき差し色にする段）/ row_roles（段ごとの書体の役。縦組みの行と layout: center の横組みの行）/ row_words（英語の行の段ごとの語の数。合計は行の語の数。break_after・row_lengths と一緒に書けない）/ text_left・text_top（layout: center の横組みの行だけ。全段の行の頭の x（px）・1段目の上端の y（px）。段は下へ増える）/ turn・turn_head（turn: "right" だけ。横組みの行を時計回りに90度倒す＝上から下へ読み、段0 がいちばん右の列。turn_head＝全段の頭（字の送りの原点）の y（px）。x は画面の中央。両方そろえて書く。layout: center・入り cut の行だけ）/ row_reveal（{"<段番号>": "word" または 絶対時刻の秒}。その段の字をその時刻まで描かない。入り cut の行だけ）/ row_lengths（横組みの行だけ。段の字数＝全角スペースを除いた字数。全角スペースは段の中なら 0.5字の空き・切れ目なら無し。半角スペースなど・欧文の行には書けない）/ clear_cap（読み字の周りの点の被覆の上限 0.05〜0.25。既定 0.25）/ align_to_prev（true だけ。この行の先頭字の中心 x を前の行の先頭字の x にそろえる。両方が横組み・1段・center・傾いていない・同じ大きさのときだけ。そろうのは静止位置だけ：入りの動き・slam の寄りの瞬間・前の行が動く場合は対象外）/ max_px / tracking（役の値の行ごとの上書き）
   key_word: {"from_line": N, "rule": "first_bracket"}   N 行目の最初の「」の中の語を実行時に取り出す（歌詞は書かない）
   bg_transitions: [{"from": 配色, "to": 配色, "start"|"after_line", "seconds"|"until_line"}]   背景色を時間で線形に補間する
 
@@ -42,7 +42,8 @@ look.py
   行: impact（impacts の名前。entrance: slam の行）／ land（first_word|start。着地を最初の単語の開始に合わせる）／
       karaoke_land（真偽）／ counter（hide|resume|off、または {count, state, rate, enter, break}）／ solo（真偽）／
       break_after {"<段番号>": <字の位置>}（その字の後で切る。段は 0 始まり）／ min_px（その行だけの下限）
-  最上位: impacts {名前: {overshoot, land_frames, undershoot, glyph_shake_px, zoom, screen_shake_px}}（全キー必須）
+  最上位: latin_row_chars（12〜40 の整数。英語の行の1段の字数の上限。書かなければ 18／グロウルは 16）／
+          impacts {名前: {overshoot, land_frames, undershoot, glyph_shake_px, zoom, screen_shake_px}}（全キー必須）
           slam_voice "<声>" または ["<声>", ...]（slam を使える声。slam の行があるとき必須）
           karaoke {unlit_opacity, light_frames, keyword_unlit, min_match, min_cover}
           counter {appear: [...]} ／ interludes [...]
@@ -278,12 +279,15 @@ LINE_ITEM_KEYS = {"voice", "tail", "end", "exit", "entrance", "layout", "hold", 
                   "role", "palette", "accent", "max_px", "tracking",
                   "impact", "land", "karaoke_land", "counter", "solo", "break_after", "min_px", "max_col_chars", "ink", "text_y",
                   "carry", "accent_rows", "row_roles", "row_lengths", "clear_cap", "karaoke_cap", "hidden", "bouten", "karaoke_at",
-                  "col_lengths", "hold_amp", "hold_hz", "trans", "trans_sec", "trans_seed", "treat"} | set(_parts.names("item")) | set(_parts.PRINCIPLES)   # 構図の原理の意匠名（<原理>: <意匠>。layout: <原理> の行だけ）／treat：字の加工の意匠の名前の配列（原理/意匠。1カット2つまで。kinetic_treat）／trans・trans_sec・trans_seed：その行の頭の境目に掛ける場面のつなぎの名前（登録表の trans 群）と長さ（秒。省略可）と、向き・本数などの引き直し（整数。省略は 0）／soak：歌っている行の染み込み／hold_amp・hold_hz：hold: breathe の振幅と周期。col_lengths：縦組みの列の字数を直接指定（単一の句が12字を超える行は、組み立て前の段が自動の折りで決まるため break_after では指定できない）
+                  "col_lengths", "hold_amp", "hold_hz", "trans", "trans_sec", "trans_seed", "treat",
+                  "row_words", "text_left", "text_top", "row_reveal", "turn", "turn_head"} | set(_parts.names("item")) | set(_parts.PRINCIPLES)   # 構図の原理の意匠名（<原理>: <意匠>。layout: <原理> の行だけ）／treat：字の加工の意匠の名前の配列（原理/意匠。1カット2つまで。kinetic_treat）／trans・trans_sec・trans_seed：その行の頭の境目に掛ける場面のつなぎの名前（登録表の trans 群）と長さ（秒。省略可）と、向き・本数などの引き直し（整数。省略は 0）／soak：歌っている行の染み込み／hold_amp・hold_hz：hold: breathe の振幅と周期。col_lengths：縦組みの列の字数を直接指定（単一の句が12字を超える行は、組み立て前の段が自動の折りで決まるため break_after では指定できない）
+# text_left・text_top と一緒に書ける入り：字の大きさ・傾き・並び（spread は終わりに字間が開いたまま）を動かさないもの。W6 の入り（意匠の名前）は動かしうるので、確かめるまで書けない
+TEXT_POS_ENTRANCES_OK = ("cut", "karaoke", "slide_l", "slide_r", "dash", "mask", "fall", "float", "shake", "neon", "erase")
 ACCENT_MODES = ("none", "key_word", "fill", "outline", "glow", "rows")   # rows：accent_rows の段だけ差し色（T35 L1）
 ITEM_ALIASES = {"tail_sec": "tail"}
 VOICE_ITEM_KEYS = {"role", "tail", "palette"}
 DIRECTION_TOP_KEYS = {"n_lines", "voices", "lines", "look", "key_word", "bg_transitions",
-                      "impacts", "slam_voice", "karaoke", "counter", "interludes", "vertical", "points", "safe_area"} | set(_parts.names("layer"))   # stack・page・halftone・backdrops は登録表の layer 群
+                      "impacts", "slam_voice", "karaoke", "counter", "interludes", "vertical", "points", "safe_area", "latin_row_chars"} | set(_parts.names("layer"))   # stack・page・halftone・backdrops は登録表の layer 群
 CARRY_DIRS = ("down", "up")          # carry（行全体を一定の速さで動かす保持）の向き
 CARRY_KEYS = {"px_s", "dir"}
 STACK_KEYS = {"lines", "dim", "clear_at_line"}   # stack（前の列を残して薄くする）
@@ -292,6 +296,10 @@ STACK_END = "end"                                # clear_at_line の値：曲の
 PAGE_TOP_KEYS = {"right", "gap", "groups"} | {n for n in _parts.names("page") if _parts.info("page", n)["where"] == "page"}       # page（送り。次の行の開始で、前の行を右へ1行分送る）
 PAGE_GROUP_KEYS = {"lines", "keep", "dims"}      # 必須
 PAGE_GROUP_OPTIONAL_KEYS = {"fade", "shift_sec", "out", "readable"} | {n for n in _parts.names("page") if not _parts.info("page", n)["where"]}
+PAGE_UP_GROUP_KEYS = {"sent_px", "gap_ratio", "sung_end", "tail"}     # axis: "up"（横組みの行を上へ送って残す）の group で必須
+PAGE_UP_OPTIONAL_KEYS = {"sent_accent"}                                # 任意（既定 true）。false なら送った行を差し色なし（全部の字を本文の色）で組む
+PAGE_X_ONLY_KEYS = {"right", "gap", "back", "fade", "clear", "pull", "enter", "focus", "trace", "soak", "out"}   # axis: "x"（縦組みの右送り）だけの項目。"up" では書けない
+PAGE_AXES = ("x", "up")
 PULL_KEYS = {"at_line", "back", "sec"}            # 引き戻し（T40 S3）：at_line を歌い始めて送られた前の行が、送りきってから gap の back 割だけ左へ戻る
 SOAK_KEYS = {"from", "sec", "r_max", "opacity"}   # 染み込み（歌っている行の項目 soak）。from＝行の開始からの秒。page の group の soak は from が "stop"（薄れが止まった時刻から）
 BACK_KEYS = {"from_group", "at_line", "blur", "opacity"}              # 裏写り（C2。T39 回3）：必須
@@ -314,6 +322,7 @@ LIGHT_BAD_DECOR = ("tape",)                     # 字が暗い色で固定
 LIGHT_BAD_TEXTURES = ("misregister", "long_shadow")   # 色が要る
 MAX_COL_CHARS_RANGE = (2, 16)
 LAND_MODES = ("first_word", "start")
+LATIN_ROW_CHARS_RANGE = (12, 40)     # latin_row_chars（direction の最上位。英語の行の1段の字数の上限）
 REVEAL_DIRS = ("up", "down")         # 入りの切り抜き（reveal）の向き：up＝字の枠の下端から持ち上がる、down＝上端から下りる
 REVEAL_SEC = (0.1, 0.6)
 STEP_LEVEL_NAMES = ("s", "m", "l")   # 踏み込みの段階（小・中・大。値は kinetic.STEP_LEVELS）
@@ -401,6 +410,19 @@ def _normalize_item(item, allowed, where):
         if name == "row_lengths":
             if (not isinstance(v, list) or len(v) < 1 or any(isinstance(x, bool) or not isinstance(x, int) or x <= 0 for x in v)):
                 raise LookError(f"direction: {where} の row_lengths は、段の字数（正の整数）を1つ以上並べた配列で書いてください（例 [4, 3]。[7] は「切らずに1段」）")
+        if name == "row_words":
+            if (not isinstance(v, list) or len(v) < 1 or any(isinstance(x, bool) or not isinstance(x, int) or x <= 0 for x in v)):
+                raise LookError(f"direction: {where} の row_words は、段ごとの語の数（正の整数）を1つ以上並べた配列で書いてください（例 [3, 2]。[5] は「切らずに1段」）")
+        if name == "turn" and v != "right":
+            raise LookError(f'direction: {where} の turn は "right"（時計回りに90度。上から下へ読む）だけを書けます')
+        if name in ("text_left", "text_top", "turn_head"):
+            lim = 1080 if name == "text_left" else 1920
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not 0 <= v < lim:
+                raise LookError(f"direction: {where} の {name} は 0 以上 {lim} 未満の数値（px。画面は 1080×1920）で書いてください")
+        if name == "row_reveal":
+            if (not isinstance(v, dict) or not v or any(not re.fullmatch(r"\d+", str(k_)) for k_ in v)
+                    or any(not (x == "word" or (isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) and x >= 0)) for x in v.values())):
+                raise LookError(f'direction: {where} の row_reveal は {{"<段番号>": "word" または 秒（0 以上の数値。絶対時刻）}} の形で書いてください')
         if name == "accent_rows":
             if (not isinstance(v, list) or not v or any(isinstance(x, bool) or not isinstance(x, int) or x < 0 for x in v)
                     or len(set(v)) != len(v)):
@@ -606,12 +628,19 @@ def _validate_page(page, n_lines, by_line, direction, theme):
     stack・点の層・カウンター・網点とは一緒に使わない（点の層・カウンターの空けは送られた行の動いた位置を知らない）。値の意味は動き §2・§9"""
     if theme is None:
         raise LookError("direction: page はテーマを使う曲でだけ使えます（送られた行の比をテーマの配色から検査する）")
-    if not isinstance(page, dict) or set(page) - PAGE_TOP_KEYS or not {"right", "groups"} <= set(page):
-        raise LookError('direction: page は {"right": x, "gap": px（任意）, "groups": [...]} の形で書いてください')
+    axis = page.get("axis", "x") if isinstance(page, dict) else "x"
+    if axis not in PAGE_AXES:
+        raise LookError(f"direction: page.axis は {', '.join(PAGE_AXES)} のどちらかで書いてください（x＝縦組みの右送り／up＝横組みの行を上へ送って残す）")
+    if not isinstance(page, dict) or set(page) - PAGE_TOP_KEYS or "groups" not in page or (axis == "x" and "right" not in page):
+        raise LookError('direction: page は {"right": x, "gap": px（任意）, "groups": [...]}（axis: "up" は {"axis": "up", "groups": [...]}）の形で書いてください')
+    if axis == "up":
+        bad_top = sorted(k for k in ("right", "gap", "back") if k in page)
+        if bad_top:
+            raise LookError(f'direction: page.axis が "up" のとき、page.{bad_top[0]} は書けません（右へ送る向きの項目。上へ送る間は group の gap_ratio で決める）')
     for key in ("right", "gap"):
         if key in page and (isinstance(page[key], bool) or not isinstance(page[key], (int, float)) or not math.isfinite(page[key]) or page[key] < 0):
             raise LookError(f"direction: page.{key} は 0 以上の有限の数値（px）で書いてください")
-    if not 0 < page["right"] <= 1080:
+    if axis == "x" and not 0 < page["right"] <= 1080:
         raise LookError("direction: page.right は画面の中（0〜1080）で書いてください")
     groups = page["groups"]
     if not isinstance(groups, list) or not groups:
@@ -627,6 +656,17 @@ def _validate_page(page, n_lines, by_line, direction, theme):
         where = f"page.groups[{gi}]"
         if not isinstance(g, dict) or not PAGE_GROUP_KEYS <= set(g) <= PAGE_GROUP_KEYS | PAGE_GROUP_OPTIONAL_KEYS:
             raise LookError(f"direction: {where} は {', '.join(sorted(PAGE_GROUP_KEYS))} を書いたオブジェクトで書いてください（任意：{', '.join(sorted(PAGE_GROUP_OPTIONAL_KEYS))}）")
+        if axis == "up":
+            bad_g = sorted(set(g) & PAGE_X_ONLY_KEYS)
+            if bad_g:
+                raise LookError(f'direction: {where} の {bad_g[0]} は page.axis が "up" のとき書けません（縦組みの右送りの項目。上へ送る間は動かさずに跳ぶ。消す時刻は sung_end と tail で書く）')
+            miss_g = sorted(PAGE_UP_GROUP_KEYS - set(g))
+            if miss_g:
+                raise LookError(f'direction: {where} は page.axis が "up" なので {", ".join(sorted(PAGE_UP_GROUP_KEYS))} が要ります（足りない: {", ".join(miss_g)}）')
+        else:
+            bad_g = sorted(set(g) & (PAGE_UP_GROUP_KEYS | PAGE_UP_OPTIONAL_KEYS))
+            if bad_g:
+                raise LookError(f'direction: {where} の {bad_g[0]} は page.axis が "up" の group だけに書けます')
         ln = g["lines"]
         if (not isinstance(ln, list) or len(ln) != 2 or any(isinstance(x, bool) or not isinstance(x, int) for x in ln)
                 or not 2 <= ln[0] <= ln[1] <= n_lines):
@@ -634,6 +674,8 @@ def _validate_page(page, n_lines, by_line, direction, theme):
         keep = g["keep"]
         if isinstance(keep, bool) or keep not in (1, 2):
             raise LookError(f"direction: {where}.keep は 1 か 2（送られた行を残す数）で書いてください")
+        if axis == "up" and keep != 1:
+            raise LookError(f'direction: {where}.keep は page.axis が "up" のとき 1 だけです（画面の行は最大2行）')
 
         def _alphas(v, name, lo_open=True):
             if (not isinstance(v, list) or len(v) != keep
@@ -655,6 +697,28 @@ def _validate_page(page, n_lines, by_line, direction, theme):
             raise LookError(f"direction: {where}.out は {', '.join(PAGE_OUT_MODES)} のどちらかで書いてください")
         if "readable" in g and not isinstance(g["readable"], bool):
             raise LookError(f"direction: {where}.readable は true か false で書いてください")
+        if axis == "up":
+            if g.get("shift_sec", 0) != 0:
+                raise LookError(f'direction: {where}.shift_sec は page.axis が "up" のとき 0（動かずに跳ぶ）だけです')
+            if g.get("readable", True) is not True:
+                raise LookError(f'direction: {where}.readable は page.axis が "up" のとき true だけです（送った行の比は描画側で検査する）')
+            sp_ = g["sent_px"]
+            if isinstance(sp_, bool) or not isinstance(sp_, (int, float)) or not math.isfinite(sp_) or not 12 <= sp_ <= 400 or sp_ != int(sp_):
+                raise LookError(f"direction: {where}.sent_px は 12〜400 の整数（送った行の大きさ px）で書いてください")
+            gr_ = g["gap_ratio"]
+            if isinstance(gr_, bool) or not isinstance(gr_, (int, float)) or not math.isfinite(gr_) or not 0 <= gr_ <= 2:
+                raise LookError(f"direction: {where}.gap_ratio は 0〜2 の数値（歌っている行の1段目の大きさに対する、送った塊との間の割合）で書いてください")
+            tl_ = g["tail"]
+            if isinstance(tl_, bool) or not isinstance(tl_, (int, float)) or not math.isfinite(tl_) or not 0 < tl_ <= 10:
+                raise LookError(f"direction: {where}.tail は 0 より大きく 10 以下の秒数（送った行の余韻）で書いてください")
+            if "sent_accent" in g and not isinstance(g["sent_accent"], bool):
+                raise LookError(f"direction: {where}.sent_accent は true か false で書いてください")
+            se_ = g["sung_end"]
+            want_ = {str(k) for k in range(ln[0] - 1, ln[1])}
+            if (not isinstance(se_, dict) or set(map(str, se_)) != want_
+                    or any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v < 0 for v in se_.values())):
+                raise LookError(f'direction: {where}.sung_end は、送る行（行{ln[0] - 1}〜{ln[1] - 1}）の歌い終わりの秒を全部書いた {{"<行>": 秒}} で書いてください'
+                                f"（足りない・多い・範囲外の行は止める。書いたのは {sorted(map(str, se_)) if isinstance(se_, dict) else se_}）")
         cl = g.get("clear")
         if cl is not None:
             if isinstance(cl, dict) and set(cl) == {"after_line", "from", "sec"}:
@@ -710,6 +774,18 @@ def _validate_page(page, n_lines, by_line, direction, theme):
             it = by_line.get(k, {})
             if k in hid:
                 raise LookError(f"direction: {where} の行{k} は字幕に出さない行（hidden）です（送りの区間が決まりません）")
+            if axis == "up":
+                if it.get("layout") not in (None, "center"):
+                    raise LookError(f'direction: {where} の行{k} は layout: center（または layout を書かない）の横組みではありません（page.axis が "up" の行は横組みだけ。書いたのは {it.get("layout")}）')
+                if it.get("turn") is not None:
+                    raise LookError(f"direction: {where} の行{k} は turn（倒した行）です。倒した塊は上へ送れません。倒した行の前後の境目は group を分けてください")
+                if it.get("entrance") not in (None, "cut"):
+                    raise LookError(f"direction: {where} の行{k} の入りは cut だけです（書いたのは {it.get('entrance')}。送った行は最後の状態を写す）")
+                if it.get("scene") is not None:
+                    raise LookError(f"direction: {where} の行{k} は scene と一緒に書けません")
+                if k < ln[1] and it.get("exit", "swap") != "swap":
+                    raise LookError(f"direction: {where} の行{k} の exit は swap だけです（送られる行は消え方の動きを持たない。最後の行{ln[1]}は書けます）")
+                continue
             if it.get("layout") != "vertical":
                 raise LookError(f"direction: {where} の行{k} は layout: vertical ではありません（page は縦組みの行だけ）")
             if it.get("exit", "swap") != "swap":
@@ -854,7 +930,7 @@ def validate_direction(direction, n_lines, vdefaults, theme=None):
         v = item.get("voice")
         if v is not None and v not in vdefaults:
             raise LookError(f"direction: 行{n} の声 '{v}' が voices にありません（{', '.join(sorted(vdefaults)) or 'なし'}）")
-        look_keys = [k for k in ("role", "palette", "accent", "max_px", "tracking", "min_px", "break_after", "accent_rows", "row_roles", "row_lengths", "clear_cap", "align_to_prev") if k in item]
+        look_keys = [k for k in ("role", "palette", "accent", "max_px", "tracking", "min_px", "break_after", "accent_rows", "row_roles", "row_lengths", "clear_cap", "align_to_prev", "text_left", "text_top", "turn", "turn_head") if k in item]
         if look_keys and theme is None:
             raise LookError(f"direction: 行{n} に見た目の項目（{', '.join(look_keys)}）がありますが、テーマが指定されていません"
                             f"（direction の look か --look）")
@@ -881,13 +957,77 @@ def validate_direction(direction, n_lines, vdefaults, theme=None):
                 raise LookError(f"direction: 行{n} の row_lengths は break_after と一緒に書けません（段の切り方は片方だけ）")
             if item.get("layout") == "vertical":
                 raise LookError(f"direction: 行{n} の row_lengths は横組みの行だけに書けます（縦組みの段は break_after と自動の組版で決まる）")
+        if item.get("row_words") is not None:
+            if item.get("break_after") is not None or item.get("row_lengths") is not None:
+                raise LookError(f"direction: 行{n} の row_words は break_after・row_lengths と一緒に書けません（段の切り方は1つだけ）")
+            if item.get("layout") == "vertical":
+                raise LookError(f"direction: 行{n} の row_words は横組みの行だけに書けます（縦組みの段は break_after と自動の組版で決まる）")
+        for tk_ in ("text_left", "text_top"):
+            if item.get(tk_) is not None:
+                if item.get("layout") not in (None, "center"):
+                    raise LookError(f"direction: 行{n} の {tk_} は layout: center（または layout を書かない）の横組みの行だけに書けます（書いたのは {item.get('layout')}）")
+                if item.get("align_to_prev"):
+                    raise LookError(f"direction: 行{n} の {tk_} は align_to_prev と一緒に書けません（align_to_prev は位置を後から動かす）")
+                if item.get("scene") is not None:
+                    raise LookError(f"direction: 行{n} の {tk_} は scene と一緒に書けません（scene が置き場を決める）")
+                ent_tp = item.get("entrance", "cut")
+                if ent_tp not in TEXT_POS_ENTRANCES_OK or (ent_tp == "karaoke" and item.get("karaoke_land")):
+                    raise LookError(f"direction: 行{n} の {tk_} は入り {ent_tp}{'（karaoke_land 付き）' if ent_tp == 'karaoke' else ''} と一緒に書けません"
+                                    f"（字の大きさ・傾き・並びを動かす入りは、行の頭の x・1段目の y が入りの間そろわない。"
+                                    f"一緒に書ける入り: {', '.join(TEXT_POS_ENTRANCES_OK)}。どちらかを外してください）")
+        if (item.get("turn") is None) != (item.get("turn_head") is None):
+            raise LookError(f"direction: 行{n} の turn と turn_head は両方そろえて書いてください（turn＝倒す向き、turn_head＝全段の頭の y）")
+        if item.get("turn") is not None:
+            if item.get("layout") not in (None, "center"):
+                raise LookError(f"direction: 行{n} の turn は layout: center（または layout を書かない）の横組みの行だけに書けます（書いたのは {item.get('layout')}）")
+            if item.get("entrance") not in (None, "cut"):
+                raise LookError(f"direction: 行{n} の turn は入り cut の行だけに書けます（書いたのは {item.get('entrance')}。倒した行は入りの動きを持たない）")
+            for bad_ in ("text_left", "text_top", "text_y", "row_reveal", "treat", "row_roles", "align_to_prev", "scene", "karaoke_at", "bouten"):
+                if item.get(bad_) is not None:
+                    raise LookError(f"direction: 行{n} の turn は {bad_} と一緒に書けません（倒した行の位置は x＝画面の中央・頭の y＝turn_head で決まる。字の加工・段の書体・段の出し方は倒した行を通らない）。どちらかを外してください")
+            if item.get("accent") == "glow":
+                raise LookError(f"direction: 行{n} の turn は accent: glow と一緒に書けません（光は倒した行に回らない）。どちらかを外してください")
+        if item.get("text_top") is not None and item.get("text_y") is not None:
+            raise LookError(f"direction: 行{n} の text_top は text_y と一緒に書けません（1段目の y の決め方は1つだけ。text_y は塊の中心、text_top は1段目の上端）。どちらかを外してください")
+        if item.get("row_reveal") is not None:
+            lay_rr = item.get("layout")
+            if lay_rr == "vertical" or lay_rr in _parts.PRINCIPLES:
+                raise LookError(f"direction: 行{n} の row_reveal は横組みの行だけに書けます（書いたのは layout: {lay_rr}。段は後から組み直される）")
+            if item.get("entrance") not in (None, "cut"):
+                raise LookError(f"direction: 行{n} の row_reveal は入り cut の行だけに書けます（書いたのは {item.get('entrance')}。karaoke・W6 の動きと時刻の規則が重なる）")
+            for bad_ in ("scene", "reveal", "break_after", "row_lengths"):
+                if item.get(bad_) is not None:
+                    raise LookError(f"direction: 行{n} の row_reveal は {bad_} と一緒に書けません（段の番号・出し方が重なる）")
+            if item.get("accent") == "glow":
+                raise LookError(f"direction: 行{n} の row_reveal は accent: glow と一緒に書けません（光は行ぜんたいの字から1枚で作るので、隠した段の光が先に出る）。どちらかを外してください")
+            if item.get("treat") is not None:
+                import kinetic_treat   # 遅延 import（PIL・numpy を使う）
+
+                mk_ = kinetic_treat.pick(kinetic_treat.resolve(item["treat"]), "mark")
+                if mk_ is not None:
+                    raise LookError(f"direction: 行{n} の row_reveal は treat '{mk_['full']}'（mark の原理）と一緒に書けません（線や帯は行・段の矩形に引くので、隠した段にも先に出る）。どちらかを外してください")
         if item.get("row_roles") is not None:
-            if item.get("layout") != "vertical":
-                raise LookError(f"direction: 行{n} の row_roles は layout: vertical の行だけに書けます（横組みは段の幅の計算が書体で変わる）")
+            if item.get("layout") not in ("vertical", "center", None):
+                raise LookError(f"direction: 行{n} の row_roles は layout: vertical か layout: center（または layout を書かない）の行だけに書けます（書いたのは {item.get('layout')}）")
+            if item.get("scene") is not None:
+                raise LookError(f"direction: 行{n} の row_roles は scene と一緒に書けません（scene は語ごとに行列で描く。段の書体を通らない）")
             if theme is not None:
                 bad = [r for r in item["row_roles"].values() if r not in theme["fonts"]]
                 if bad:
                     raise LookError(f"direction: 行{n} の row_roles の役 '{bad[0]}' がテーマの fonts にありません")
+            if item.get("layout") in ("center", None):
+                # 横組みの段の書体：光・加工は行の書体で作られ、段の書体と食い違う。描き方は直さず、使えない形にする（縦組みの既存の使い方は対象外）
+                if item.get("accent") == "glow":
+                    raise LookError(f"direction: 行{n} の row_roles（横組み）は accent: glow と一緒に書けません（光は行の書体で作るので、段の書体と食い違う）。どちらかを外してください")
+                if item.get("treat") is not None:
+                    raise LookError(f"direction: 行{n} の row_roles（横組み）は treat と一緒に書けません（加工は行の書体で作るので、段の書体と食い違う）。どちらかを外してください")
+                if theme is not None:
+                    roles_rr = [item.get("role") or (vdefaults.get(item.get("voice")) or {}).get("role") or theme.get("default_role")] + list(item["row_roles"].values())
+                    for r_ in roles_rr:
+                        spec_ = theme["fonts"].get(r_) or {}
+                        for key_ in ("thicken", "layer_outline"):
+                            if spec_.get(key_):
+                                raise LookError(f"direction: 行{n} の row_roles（横組み）は、役 '{r_}' の {key_}（縁で太らせる・層の縁）と一緒に書けません（縁は行の書体で作るので、段の書体と食い違う）。役を替えるか row_roles を外してください")
         if item.get("trans_sec") is not None and item.get("trans") is None:
             raise LookError(f"direction: 行{n} の trans_sec は trans を書いた行だけに書けます")
         if item.get("trans_seed") is not None and item.get("trans") is None:
@@ -980,6 +1120,10 @@ def validate_direction(direction, n_lines, vdefaults, theme=None):
                 raise LookError(f"direction: 行{n} の impact '{item['impact']}' が impacts にありません"
                                 f"（{', '.join(sorted(direction.get('impacts') or {})) or 'impacts なし'}）")
     _validate_stage3(direction, by_line, theme)
+    if "latin_row_chars" in direction:
+        v_ = direction["latin_row_chars"]
+        if isinstance(v_, bool) or not isinstance(v_, int) or not LATIN_ROW_CHARS_RANGE[0] <= v_ <= LATIN_ROW_CHARS_RANGE[1]:
+            raise LookError(f"direction: latin_row_chars は {LATIN_ROW_CHARS_RANGE[0]}〜{LATIN_ROW_CHARS_RANGE[1]} の整数で書いてください（英語の行の1段の字数の上限）")
     if "safe_area" in direction:        # null も検査に通す（黙って効かなくしない）
         if theme is None:
             raise LookError("direction: safe_area はテーマを使う曲でだけ使えます（検査はテーマの経路の描画器で行う）")
@@ -1309,6 +1453,17 @@ def register_direction(cache_dir, src_path):
         print(f"      既存の direction.json を退避: {bak.name}")
     dest.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     return dest
+
+
+def role_limits(fonts, role, row_roles=None):
+    """行の役の上限・下限 px。段ごとの役（row_roles）がある行は、行の役と段の役のうち厳しい方（上限は小さい方、下限は大きい方）。
+    縦組みの組み立て（kinetic.arrange_vertical）と、描画器の役の文脈（kinetic._look_context）がこの1つを呼ぶ。fonts はテーマの fonts"""
+    spec = fonts[role]
+    cap, lo = spec.get("max_px", 150), spec.get("min_px", 60)
+    for rr in (row_roles or {}).values():
+        cap = min(cap, fonts[rr].get("max_px", 150))
+        lo = max(lo, fonts[rr].get("min_px", 60))
+    return cap, lo
 
 
 def voice_defaults(direction, theme):

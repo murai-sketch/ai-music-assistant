@@ -241,6 +241,7 @@ ANCHOR_DY = 0.05                           # left は上へ、right は下へ（
 ROW_SHIFT_BASE, ROW_SHIFT_STEP = 60, 40    # 段 ri の行頭の位置: left は −BASE＋ri×STEP、right は ＋BASE−ri×STEP
 DIAGONAL_DEG = 8                           # diagonal の傾き（度。左上がり）
 VERTICAL_MARGIN = 70                       # 文字の外接矩形の上下の余白の下限（px）
+TURN_DEG = 90.0                            # turn: "right"（行を倒す）の base_angle（時計回りが正。位置の回転の式 glyph_center と同じ向き）
 WORD_WINDOW_LEAD = 0.3                     # 行の単語の区間は [開始 − この秒数, 次の行の開始)（歌い終わり・点灯・着地が共通で使う）
 
 VERTICAL_MAP = {"ー": "｜", "「": "﹁", "」": "﹂", "『": "﹃", "』": "﹄", "（": "︵", "）": "︶", "…": "︙"}
@@ -297,6 +298,41 @@ def _script(ch):
     if kinetic_fx._is_kanji(ch):
         return "kanji"
     return "other"
+
+
+def _safe_area_over(sa, x0, y0, x1, y1):
+    """安全域（direction の safe_area）からのはみ出しの一覧（文の断片。空なら入っている）。読み字（歌っている行・送った行の写し）の外接矩形 (x0, y0, x1, y1) を
+    左・右・上・下・右下の角の5つの条件で見る。KineticRenderer._check_safe_area が、歌っている行と送った行の写しの両方でこの1つを呼ぶ"""
+    W = VIDEO_SIZE[0]
+    L, R, T, B = float(sa["left"]), float(sa["right"]), float(sa["top"]), float(sa["bottom"])
+    corner = sa.get("corner")
+    over = []
+    if x0 < L - 1e-6:
+        over.append(f"左へ {L - x0:.1f}px")
+    if W - x1 < R - 1e-6:
+        over.append(f"右へ {x1 - (W - R):.1f}px")
+    if y0 < T - 1e-6:
+        over.append(f"上へ {T - y0:.1f}px")
+    if y1 > B + 1e-6:
+        over.append(f"下へ {y1 - B:.1f}px")
+    if corner and y1 > corner["y_from"] + 1e-6 and x1 > corner["x_max"] + 1e-6:
+        over.append(f"右下の角へ（y＞{corner['y_from']} では x≦{corner['x_max']}。右へ {x1 - corner['x_max']:.1f}px、下端 {y1:.1f}px＝角の上端から {y1 - corner['y_from']:.1f}px）")
+    return over
+
+
+def turned_rect(anchor, bounds, base_angle):
+    """行の局所の外接矩形 bounds（x0, y0, x1, y1。アンカーが原点）を、実際の向きの base_angle（時計回りが正。glyph_center と同じ式）で回し、
+    アンカーを足した画面の座標の矩形を返す。_screen_rect は両向きの角を取る控えめな式（diagonal・stamp の既存の出力のため変えない）。
+    倒した行（turn）の余白の検査はこちらを使う"""
+    x0, y0, x1, y1 = bounds
+    rad = math.radians(base_angle)
+    c, s_ = math.cos(rad), math.sin(rad)
+    xs, ys = [], []
+    for px in (x0, x1):
+        for py in (y0, y1):
+            xs.append(anchor[0] + px * c - py * s_)
+            ys.append(anchor[1] + px * s_ + py * c)
+    return min(xs), min(ys), max(xs), max(ys)
 
 
 def _chunk(token, limit=8):
@@ -850,7 +886,7 @@ def plan_to_markdown(plan, header=None):
     sung = any("sung_end" in c for c in plan)
     voiced = any("voice" in c for c in plan)
     looked = any("font_role" in c for c in plan)
-    staged = any(k in c for c in plan for k in ("impact", "char_times", "karaoke_all_lit", "break_after", "marks", "counter", "solo", "vertical_typeset", "carry", "stack_group", "page_group", "row_lengths", "col_lengths", "hidden", "treat"))
+    staged = any(k in c for c in plan for k in ("impact", "char_times", "karaoke_all_lit", "break_after", "marks", "counter", "solo", "vertical_typeset", "carry", "stack_group", "page_group", "row_lengths", "col_lengths", "hidden", "treat", "row_words", "row_roles", "row_reveal", "text_left", "text_top", "turn"))
     head = "| # | 時間 | 強さ | 構図 | 動き | 背景 | カメラ | 装飾 | 質感 | 保持 | 退場 | フラッシュ | 背景処理 | 下敷き | 切替 |"
     rule = "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"
     if voiced:
@@ -912,6 +948,16 @@ def plan_to_markdown(plan, header=None):
                 bits.append("字の加工 " + "・".join(e["name"] + (f"@{e['at']}" if "at" in e else "") for e in c["treat"]))
             if c.get("row_lengths"):
                 bits.append("段の字数 " + ",".join(str(x) for x in c["row_lengths"]))
+            if c.get("row_words"):
+                bits.append("段の語数 " + ",".join(str(x) for x in c["row_words"]))
+            if c.get("row_roles") and not c.get("vertical_typeset"):
+                bits.append("段の役 " + ",".join(f"段{k}:{v}" for k, v in sorted(c["row_roles"].items(), key=lambda kv: int(kv[0]))))
+            if c.get("text_left") is not None or c.get("text_top") is not None:
+                bits.append("位置 " + " ".join(f"{k}={c[k]:g}px" for k in ("text_left", "text_top") if c.get(k) is not None))
+            if c.get("turn"):
+                bits.append(f"倒す {c['turn']} 頭y={c['turn_head']:g}px")
+            if c.get("row_reveal"):
+                bits.append("段の出 " + ",".join(f"段{k}:{v:.2f}秒" for k, v in sorted(c["row_reveal"].items(), key=lambda kv: int(kv[0]))))
             if c.get("col_lengths"):
                 bits.append("列の字数 " + ",".join(str(x) for x in c["col_lengths"]))
             if c.get("carry"):
@@ -919,7 +965,10 @@ def plan_to_markdown(plan, header=None):
                 bits.append("carry " + (f"{cs['px_s']:g}px/秒 {cs['dir']}" if "px_s" in cs else
                                         ",".join(f"段{k}:{v['px_s']:g}px/秒 {v['dir']}" for k, v in sorted(cs.items()))))
             if c.get("page_group") is not None:
-                bits.append(f"送り(群{c['page_group']}・前の行を右へ送る・x {c.get('stack_dx', 0):+.1f}px)")
+                if c.get("vertical_typeset"):
+                    bits.append(f"送り(群{c['page_group']}・前の行を右へ送る・x {c.get('stack_dx', 0):+.1f}px)")
+                else:
+                    bits.append(f"送り(群{c['page_group']}・前の行を上へ送る)")
             elif c.get("stack_dx") is not None and c.get("stack_group") is None and c.get("vertical_typeset"):
                 bits.append(f"右端そろえ(x {c['stack_dx']:+.1f}px)")
             if c.get("stack_group") is not None:
@@ -1311,6 +1360,26 @@ class _Cut:
         if vt and cut.get("entrance", "cut") not in kinetic_vertical.ENTRANCES:
             raise RuntimeError(f"行{cut['index']}: 縦組み（vert）では入り '{cut.get('entrance')}' は使えません"
                                f"（使える入り: {', '.join(kinetic_vertical.ENTRANCES)}）")
+        text_left, text_top = cut.get("text_left"), cut.get("text_top")     # 全段の行の頭の x・1段目の上端の y（px。layout: center の横組みの行だけ）
+        if (text_left is not None or text_top is not None) and (look is None or vt or cut["layout"] != "center"):
+            from look import LookError
+            raise LookError(f"行{cut['index']}: text_left・text_top はテーマを使う曲の layout: center の横組みの行だけに使えます（この行の構図は {cut['layout']}）。"
+                            f"direction の行に layout: center を書いてください（書かないと構図が自動で選ばれる）")
+        turn = cut.get("turn")
+        if turn:
+            from look import LookError
+            if look is None or vt or cut["layout"] != "center" or cut.get("entrance", "cut") != "cut" or turn != "right" or cut.get("turn_head") is None:
+                raise LookError(f"行{cut['index']}: turn（行を倒す）はテーマを使う曲の layout: center・入り cut の横組みの行で、turn: \"right\" と turn_head を書いたときだけ使えます"
+                                f"（この行の構図は {cut['layout']}、入りは {cut.get('entrance')}）。direction の行に layout: center を書いてください")
+            if text_left is not None or text_top is not None or cut.get("row_roles") or cut.get("row_reveal") or cut.get("treat") or cut.get("accent_mode") == "glow":
+                raise LookError(f"行{cut['index']}: turn は text_left・text_top・row_roles・row_reveal・treat・accent: glow と一緒に使えません（text_y は direction の検査が止める。プランの text_y は既定値 0.5 が入るので見ない）")
+        if cut.get("row_roles") and not vt and (look is None or cut["layout"] != "center"):
+            from look import LookError
+            raise LookError(f"行{cut['index']}: 横組みの row_roles はテーマを使う曲の layout: center の行だけに使えます（この行の構図は {cut['layout']}）。"
+                            f"direction の行に layout: center を書いてください")
+        if cut.get("row_reveal") and (vt or new_layout or cut["layout"] == "vertical" or cut.get("entrance") != "cut" or kinetic_motion_rt.uses_motion(cut)):
+            from look import LookError
+            raise LookError(f"行{cut['index']}: row_reveal は入り cut の横組みの行だけに使えます（karaoke・W6 の動き・縦組み・構図の原理とは一緒に書けない）")
         kana_shift = float(cut.get("vertical_kana_shift", 0.0))
         font_path = FONT_QUIET if level == 1 else FONT_HEAVY
         if cut.get("profile_kids"):
@@ -1401,9 +1470,10 @@ class _Cut:
             # 全段を同じ大きさにする（段ごとの大きさの差は使わない）
             plan_rows = len(rows)
             rows, size_each, self.look_notes = self._fit_look_rows(rows, look, cut, sprites)
-            if (cut.get("accent_mode") == "rows" or cut.get("row_lengths")) and len(rows) != plan_rows and look.get("strict"):
+            if (cut.get("accent_mode") == "rows" or cut.get("row_lengths") or cut.get("row_words") or cut.get("row_roles")
+                    or cut.get("row_reveal")) and len(rows) != plan_rows and look.get("strict"):
                 from look import LookError
-                raise LookError(f"行{cut['index']}: accent: rows／row_lengths の行の段が、描くときに {plan_rows} 段から {len(rows)} 段に増えました"
+                raise LookError(f"行{cut['index']}: accent: rows／row_lengths／row_words／row_roles／row_reveal の行の段が、描くときに {plan_rows} 段から {len(rows)} 段に増えました"
                                 f"（幅・下限 px のため）。段が指定とずれるので止めました。max_px・min_px・字数を見直してください")
             sizes = [size_each] * len(rows)
         elif vertical or cut.get("profile_kids"):
@@ -1490,10 +1560,12 @@ class _Cut:
         if self.treats:
             self._setup_treat_flats(cut, rows, cut_accent_idx)
         glyphs = []
+        turn_row_ws = []
         order = 0
         flat_i = 0
         row_hs = [sz * (look["leading"] if look is not None else 1.1) for sz in sizes]
         total_h = sum(row_hs)
+        self.block_h = total_h              # 塊の高さ（段の数 × 大きさ × 行送り）。page.axis: "up" が、歌っている行の1段目の上端（アンカーの y − 塊の高さ/2）を読む
         y_cursor = -total_h / 2
         vt_wp = None
         vt_cell0 = None
@@ -1527,6 +1599,7 @@ class _Cut:
             stroke_w = max(rsize // 24, 3) if palette_bg is None else max(rsize // 40, 2)
             row_h = rsize * 1.12
             accent_row = len(rows) >= 2 and ri == len(rows) - 1
+            row_font = ((look or {}).get("row_fonts") or {}).get(ri, font_path)     # 段の書体（段の役があれば。幅の見積もりも描くのも同じ書体）
             if vt:
                 pass
             elif vertical:
@@ -1540,11 +1613,11 @@ class _Cut:
                 if self.t_warp is not None:
                     # 字の変形（warp）：字ごとの大きさ・横幅の倍率。幅の見積もり（_fit_look_rows）と同じ関数（kinetic_treat.warp_params・warp_gsize）で決める
                     wrow = [kinetic_treat.warp_params(self.t_warp["d"], flat_i + k_, ch_, rsize) for k_, ch_ in enumerate(row)]
-                    row_w = sum(sprites.fonts.get(font_path, kinetic_treat.warp_gsize(rsize, w_["k"])).getlength(ch) * w_["sx"]
+                    row_w = sum(sprites.fonts.get(row_font, kinetic_treat.warp_gsize(rsize, w_["k"])).getlength(ch) * w_["sx"]
                                 for ch, w_ in zip(row, wrow))
                 else:
                     wrow = None
-                    row_w = sum(sprites.fonts.get(font_path, csize(ch)).getlength(ch) for ch in row)
+                    row_w = sum(sprites.fonts.get(row_font, csize(ch)).getlength(ch) for ch in row)
                 if look is not None:
                     row_w += look["tracking"] * rsize * (len(row) - 1)
                 row_w += 0.5 * rsize * len(row_gap_idx)      # 段の中の全角スペース（0.5字。row_lengths。T35 U11）
@@ -1556,6 +1629,11 @@ class _Cut:
                     x = -row_w / 2 + ROW_SHIFT_BASE - ri * ROW_SHIFT_STEP
                 else:
                     x = -row_w / 2
+                if text_left is not None:
+                    x = text_left - VIDEO_SIZE[0] / 2     # 全段の行の頭（字の送りの原点）をそろえる。アンカーの x は画面の中央
+                if turn:
+                    x = 0.0                               # 倒す行：全段の頭（字の送りの原点）を同じ局所の x にそろえる。塊の中心へのずらしは段の幅が出そろった後（下）
+                    turn_row_ws.append(row_w)
                 y0 = y_cursor
                 y_cursor += row_hs[ri]
             cells = kinetic_vertical.units_of(row) if vt else [(c_, i_) for i_, c_ in enumerate(row)]
@@ -1599,7 +1677,7 @@ class _Cut:
                             stroke, gsw = self._look_stroke(look, cut, gsize, fill, accent, palette_bg)
                     if self.t_edge is not None and self._treat_on(self.t_edge, tflat, ch):
                         stroke, gsw = fill, 0         # edge を名指しした字：縁は edge が決める（_look_stroke の自動は掛けない）
-                fpath = ((look or {}).get("row_fonts") or {}).get(ri, font_path)
+                fpath = row_font
                 g, key = make_glyph(draw_ch, fpath, gsize, fill, stroke, gsw, flat=tflat, wp=wp)
                 alt = None
                 if self.karaoke and is_accent:
@@ -1661,6 +1739,14 @@ class _Cut:
                 if look is not None and cut.get("accent_mode") == "glow":
                     glyphs[-1]["glow_src"] = (draw_ch, gsize)
                 order += 1
+        turn_w = max(turn_row_ws) if turn else None
+        if turn:
+            # 倒す行：頭（原点）が局所の x＝−塊の幅/2 に来るようにずらし（回した後の頭の y＝アンカーの y − 塊の幅/2 ＝ turn_head）、
+            # 字の画像は横組みの同じ字を時計回りに 90° 回したものにする。位置の回転（glyph_center・draw。時計回りが正）と字の画像の回転
+            # （sprites.transformed → PIL の rotate。反時計回りが正）は符号が逆なので、字の角度に −2×base_angle を足して、合計を −base_angle にそろえる（構図の原理の傾きと同じ扱い）
+            for g_ in glyphs:
+                g_["cx"] -= turn_w / 2
+                g_["angle"] += -2 * TURN_DEG
         arr = None
         if new_layout:
             glyphs, arr = self._arrange_layout(cut, rows, look, vt, sprites, make_glyph, font_path, colors, palette_bg, level, latin,
@@ -1716,7 +1802,12 @@ class _Cut:
             self.anchor = (VIDEO_SIZE[0] * (0.68 if cut["index"] % 2 else 0.32), VIDEO_SIZE[1] * (ty - 0.04))
         else:
             self.anchor = (VIDEO_SIZE[0] / 2, VIDEO_SIZE[1] * ty)
-        if self.glyphs:
+            if text_top is not None:
+                self.anchor = (VIDEO_SIZE[0] / 2, float(text_top) + total_h / 2)     # 1段目の上端＝text_top（段は下へ増える。塊の高さは段の数で変わる）
+            if turn:
+                self.anchor = (VIDEO_SIZE[0] / 2, float(cut["turn_head"]) + turn_w / 2)    # 倒す行：x＝画面の中央（塊の厚みの中心）、頭の y＝turn_head
+        anchor_y_before = self.anchor[1]
+        if self.glyphs and not turn:
             # 画面の上下からはみ出さないよう、文字の中心位置を戻す
             _x0, y0, _x1, y1 = self._bounds()
             if self.treats:
@@ -1730,7 +1821,19 @@ class _Cut:
             if ay + y1 > VIDEO_SIZE[1] - margin:
                 ay = VIDEO_SIZE[1] - margin - y1
             self.anchor = (ax, ay)
+        if text_top is not None and abs(self.anchor[1] - anchor_y_before) > 1e-6:
+            from look import LookError
+            raise LookError(f"行{cut['index']}: text_top＝{text_top:g}px で組むと塊が上下の余白（{VERTICAL_MARGIN}px）にかかり、{self.anchor[1] - anchor_y_before:+.1f}px 動きます"
+                            f"（1段目の位置が固定でなくなる）。止めました。text_top・段の数・大きさを見直してください")
         self.base_angle = -DIAGONAL_DEG if cut["layout"] == "diagonal" else 0
+        if turn:
+            self.base_angle = TURN_DEG
+            # 倒す行は上下の余白の寄せを通さない（黙って動かさない）。回した外接矩形（実際の向き）が余白に入らなければ止める
+            rx0, ry0, rx1, ry1 = turned_rect(self.anchor, self._bounds(), self.base_angle)
+            if rx0 < SIDE_MARGIN - 1e-6 or rx1 > VIDEO_SIZE[0] - SIDE_MARGIN + 1e-6 or ry0 < VERTICAL_MARGIN - 1e-6 or ry1 > VIDEO_SIZE[1] - VERTICAL_MARGIN + 1e-6:
+                from look import LookError
+                raise LookError(f"行{cut['index']}: 倒した行の外接矩形（x {rx0:.1f}〜{rx1:.1f}・y {ry0:.1f}〜{ry1:.1f}）が余白（左右 {SIDE_MARGIN}px・上下 {VERTICAL_MARGIN}px）に入りません。"
+                                f"黙って動かさず止めました。turn_head・段の数・大きさを見直してください")
         if cut.get("entrance") == "stamp":
             self.base_angle = -4 if cut["index"] % 2 else 3
         if cut["layout"] == "grid":
@@ -2214,19 +2317,32 @@ class _Cut:
         def treat_y(s):
             return sum(kinetic_treat.extent(self.treats, s)[1::2]) if self.treats else 0.0
 
+        def rfont(ri):
+            return (look.get("row_fonts") or {}).get(ri, font) if ri is not None else font     # 段の書体（段の役があれば）。幅は段の書体で測る
+
         def width(row, s, ri=None):
-            f = fonts.get(font, s)
+            f = fonts.get(rfont(ri), s)
             extra = 0.5 * s * len(row_gaps[ri]) if (row_gaps and ri is not None and ri < len(row_gaps)) else 0.0   # 段の中の全角スペース（0.5字。T35 U11）
             if warp_d is not None:
                 f0 = flat0["rows"][ri] if ri is not None else 0
                 tot = 0.0
                 for k_, ch in enumerate(row):
                     p_ = kinetic_treat.warp_params(warp_d, f0 + k_, ch, s)
-                    tot += fonts.get(font, kinetic_treat.warp_gsize(s, p_["k"])).getlength(ch) * p_["sx"]
+                    tot += fonts.get(rfont(ri), kinetic_treat.warp_gsize(s, p_["k"])).getlength(ch) * p_["sx"]
                 return tot + track * s * (len(row) - 1) + extra + 2 * treat_x(s)
             return sum(f.getlength(ch) for ch in row) + track * s * (len(row) - 1) + extra + (2 * treat_x(s) if self.treats else 0.0)
 
+        text_left = cut.get("text_left")
+
+        turn_head = cut.get("turn_head") if cut.get("turn") else None
+
         def row_budget(ri):
+            if turn_head is not None:
+                # 倒す行：段の長さの上限 ＝ 画面の下の余白までの残り（頭の y から。右の縁取りの分を引く）。設計の下端は安全域の検査（全フレーム）が止める
+                return VIDEO_SIZE[1] - VERTICAL_MARGIN - turn_head - self._look_stroke_extra(look, cut)
+            if text_left is not None:
+                # 行の頭を text_left にそろえる：使える幅 ＝ 画面の右端の余白までの残り（右の縁取りの分を引く）。center の幅の上限も超えない
+                return min(budget, VIDEO_SIZE[0] - SIDE - text_left - self._look_stroke_extra(look, cut))
             if layout not in ("left", "right"):
                 return budget
             # 段 ri の中心の画面中央からのずれ（描画と同じ定数。left は x = -w/2 - BASE + ri*STEP、right は逆）
@@ -2248,6 +2364,9 @@ class _Cut:
         def fit(rs):
             flat0["rows"] = [sum(len(r_) for r_ in rs[:i_]) for i_ in range(len(rs))]
             size = min(fit_row(r, i) for i, r in enumerate(rs))
+            if turn_head is not None:
+                # 倒す行：段を積んだ厚み（段の数 × 大きさ × 行送り）が画面の横の使える幅（テーマの text_width）に収まる大きさまで
+                size = min(size, int(look["text_width"] / (len(rs) * look["leading"])))
             if layout == "diagonal":
                 # 回転（-8°）後の外接矩形の幅が収まるまで下げる
                 rad = math.radians(DIAGONAL_DEG)
@@ -2261,6 +2380,10 @@ class _Cut:
 
         notes = []
         size = fit(rows)
+        if size < min_px and strict and cut.get("latin"):
+            # 英語の行は、下限を割っても _chunk（字数で割る）で段を増やさない：語の途中で切れ、同じ行の組の段の切り方も黙って崩れる
+            raise LookError(f"行{cut['index']}: 英語の行が、役 {cut.get('font_role')} の下限 {min_px}px を割ります（必要 {min_px}px、今 {size}px。{len(rows)}段）。"
+                            f"語の途中では切らず止めました。latin_row_chars・row_words・min_px を見直してください")
         if size < min_px:
             max_len = max(len(r) for r in rows)
             best = None
@@ -2656,6 +2779,11 @@ class _Cut:
             q = max(remain, 0) / EXIT_FRAMES
             alpha *= q
             scale *= _lerp(0.9, 1.0, q)
+        rr_ = cut.get("row_reveal")
+        if rr_:
+            t_rev = rr_.get(str(g["row"]))
+            if t_rev is not None and cut["start"] + tl < t_rev - 1e-6:
+                alpha = 0.0      # 段の一部を後から出す（row_reveal）：その時刻までは描かない。描画・不透明度・外接矩形・安全域・字の無いコマの検査が全部ここを通る
         if self.mot is not None:
             # W6 の動き（入り・保持・退場）を足す。hold＝False（止まっているかの判定）は保持の動きを足さない
             return self.mot.combine(g["order"], g, (dx, dy, scale, angle, alpha, crop_top, crop_right), tl, dur, hold)
@@ -3694,6 +3822,7 @@ class KineticRenderer:
         self._stack_prev = {}       # 行 j（0 始まり）を描くとき、一緒に薄く残す前の列 [(行, 不透明度)]。stack の無い曲は空
         self._page_of = {}          # page（送り。U1）：行 j（0 始まり）→ その行の group。page の無い曲は空（何も通らない）
         self._page_list = {}        # 行 j → 一緒に描く送られた行 [(行 p, 何行前か r)]
+        self._up_of = {}            # page.axis: "up"：行 j（0 始まり）→ 送った行の写し [{p, cut, until, ...}]。axis: "x" の曲は空
         self._page_w = []
         self._page_fx = False       # focus・trace を書いた group がある（T39）
         self._backs = []            # 裏写り（page.back。T39 回3）。無い曲は空
@@ -3806,8 +3935,6 @@ class KineticRenderer:
         if not sa or not self._strict:
             return
         W, H = VIDEO_SIZE
-        L, R, T, B = float(sa["left"]), float(sa["right"]), float(sa["top"]), float(sa["bottom"])
-        corner = sa.get("corner")
         for j, (c, o) in enumerate(zip(self.plan, self.cuts)):
             if not o.glyphs or c.get("scene"):
                 continue          # scene の行は語ごとに行列で描く（自分の置き場）。読み字の安全域は、デモ・測定が描いた外接矩形で見る（_Cut の字の置き方を通らない）
@@ -3835,20 +3962,35 @@ class KineticRenderer:
                 x1 = W / 2 + z * (max(b_[2] for b_ in boxes) - W / 2) + sx
                 y0 = H / 2 + z * (min(b_[1] for b_ in boxes) - H / 2) + sy
                 y1 = H / 2 + z * (max(b_[3] for b_ in boxes) - H / 2) + sy
-                over = []
-                if x0 < L - 1e-6:
-                    over.append(f"左へ {L - x0:.1f}px")
-                if W - x1 < R - 1e-6:
-                    over.append(f"右へ {x1 - (W - R):.1f}px")
-                if y0 < T - 1e-6:
-                    over.append(f"上へ {T - y0:.1f}px")
-                if y1 > B + 1e-6:
-                    over.append(f"下へ {y1 - B:.1f}px")
-                if corner and y1 > corner["y_from"] + 1e-6 and x1 > corner["x_max"] + 1e-6:
-                    over.append(f"右下の角へ（y＞{corner['y_from']} では x≦{corner['x_max']}。右へ {x1 - corner['x_max']:.1f}px、下端 {y1:.1f}px＝角の上端から {y1 - corner['y_from']:.1f}px）")
+                over = _safe_area_over(sa, x0, y0, x1, y1)
                 if over:
                     raise LookError(f"行{c['index']}・{t:.2f}秒：読み字が安全域（safe_area）からはみ出します（{'、'.join(over)}）。"
                                     f"text_y・大きさ・carry・構図を見直してください。黙って縮めず止めました{self._align_hint(o)}")
+        for j, recs in sorted(self._up_of.items()):
+            # 送った行の写し（page.axis: "up"）：描く区間（歌っている行の入りのコマ〜消す時刻）の全フレームで、写しの外接矩形（動かない）を同じ式で検査する
+            for rec in recs:
+                oc, cp = rec["cut"], self.plan[rec["p"]]
+                dur_p = cp["end"] - cp["start"]
+                boxes = [b_ for b_ in (oc.glyph_box(g, self._last_state_t(rec["p"]) - cp["start"], dur_p) for g in oc.glyphs) if b_ is not None]
+                if not boxes:
+                    continue
+                k0 = int(math.ceil(self.handoff[j] * FPS - 1e-9))
+                k1 = int(math.ceil(rec["until"] * FPS - 1e-9)) - 1
+                if self._scan_range is not None:
+                    a, b = self._scan_range
+                    k0, k1 = max(k0, int(math.floor(a * FPS)) - 1), min(k1, int(math.ceil(b * FPS)) + 1)
+                for k in range(k0, k1 + 1):
+                    t = k / FPS
+                    _bg, g_zoom, sx, sy = self.camera_at(t)
+                    z = self._screen_zoom(g_zoom, sx, sy)
+                    x0 = W / 2 + z * (min(b_[0] for b_ in boxes) - W / 2) + sx
+                    x1 = W / 2 + z * (max(b_[2] for b_ in boxes) - W / 2) + sx
+                    y0 = H / 2 + z * (min(b_[1] for b_ in boxes) - H / 2) + sy
+                    y1 = H / 2 + z * (max(b_[3] for b_ in boxes) - H / 2) + sy
+                    over = _safe_area_over(sa, x0, y0, x1, y1)
+                    if over:
+                        raise LookError(f"行{self.plan[rec['p']]['index']}の送った行（歌っているのは行{self.plan[j]['index']}・{t:.2f}秒）：安全域（safe_area）からはみ出します（{'、'.join(over)}）。"
+                                        f"黙って縮めず止めました。この境目で group を分けて（送らずに）ください")
 
     def _check_rule_in(self):
         """検査（止める）：rule_in の線（字の外接矩形の下端 + RULE_GAP から RULE_PX）が safe_area の下端に収まること。余白が足りない行には付けられない"""
@@ -3953,6 +4095,9 @@ class KineticRenderer:
         page = self._dir.get("page")
         if not page:
             return
+        if page.get("axis", "x") == "up":
+            self._setup_page_up(page)
+            return
         self._page_x = float(page["right"])
         self._page_gap = float(page.get("gap", 0.0))
         self._page_w = [col_block_width(c) if c.get("vertical_typeset") else 0.0 for c in self.plan]
@@ -4039,6 +4184,65 @@ class KineticRenderer:
                 if ratio < look_mod.COUNTER_MIN_CONTRAST:
                     raise LookError(f"page.groups[{g['gi']}]：行{self.plan[j]['index']}で送られた行{self.plan[p]['index']}（{r}行前、不透明度 {min(alphas):g}）の比が、"
                                     f"最悪の背景で {ratio:.2f} になり、{look_mod.COUNTER_MIN_CONTRAST} を割ります（readable）。dims／fade.to を上げてください")
+
+    def _setup_page_up(self, page):
+        """page.axis: "up"（骨格B：横組みの行を上へ送って残す）の検査と、送った行の写し（self._up_of）。
+        送った行は、縮めて貼らず、送った大きさ（sent_px）で組み直した写し（もう1つの _Cut。同じ text_left・row_words・段の書体・_fit_look_rows を通る）で描く。
+        写しの塊の下端は、歌っている行の1段目の上端から gap（歌っている行の1段目の px × gap_ratio）だけ上。消す時刻＝max(送った行の歌い終わり E, 次の行の開始) ＋ tail。
+        検査（止める）：開始 < 消す時刻 ≦ 歌っている行の表示の終わり／写しの色と地の比（本文色・差し色 × dims を、送った行の地と歌っている行の地の両方で 4.5 以上）／
+        写しの字の外接が歌っている行の字の外接と重ならない。安全域は _check_safe_area（全フレーム）"""
+        import look as look_mod
+        from look import LookError
+
+        for gi, g in enumerate(page["groups"]):
+            a, b = g["lines"]
+            sent_px, gap_ratio, tail = int(g["sent_px"]), float(g["gap_ratio"]), float(g["tail"])
+            dim = float(g["dims"][0])
+            sent_accent = bool(g.get("sent_accent", True))
+            ends = {int(k_): float(v_) for k_, v_ in g["sung_end"].items()}
+            for k in range(a, b + 1):
+                j, pp = self.pos_of_line[k], self.pos_of_line[k - 1]
+                cj, cp, oj, op = self.plan[j], self.plan[pp], self.cuts[j], self.cuts[pp]
+                where = f"page.groups[{gi}]：行{k - 1}を送る境目（歌っているのは行{k}）"
+                if not oj.glyphs or not op.glyphs:
+                    raise LookError(f"{where}：字の無い行は送れません")
+                until = max(ends[k - 1], cj["start"]) + tail
+                if not (cj["start"] < until <= self.shown_until[j] + 1e-6):
+                    raise LookError(f"{where}：送った行を消す時刻 {until:.2f}秒（＝max(歌い終わり {ends[k - 1]:.2f}, 開始 {cj['start']:.2f}) ＋ 余韻 {tail:g}）が、"
+                                    f"歌っている行の開始〜表示の終わり（{cj['start']:.2f}〜{self.shown_until[j]:.2f}秒）に入りません（送った行が歌っている行より長生きする）")
+                pal_j, pal_p = self.theme["palettes"][cj["bg"]], self.theme["palettes"][cp["bg"]]
+                # 比（最悪の背景。送った行の地と歌っている行の地の両方）。今の readable の検査（_setup_page）は送った行の配色の本文の色しか見ないので、差し色と地の替わりをここで見る
+                fgs = [("本文の色", pal_p["text"])]
+                if sent_accent and cp.get("accent_mode", "none") != "none" and pal_p.get("accent"):
+                    fgs.append(("差し色", pal_p["accent"]))
+                for nm_, fg_ in fgs:
+                    for bgn_, bg_ in (("送った行の地", pal_p["bg"]), ("歌っている行の地", pal_j["bg"])):
+                        ratio = look_mod.worst_contrast(fg_, bg_, dim)
+                        if ratio < look_mod.COUNTER_MIN_CONTRAST:
+                            raise LookError(f"{where}：送った行の{nm_}（不透明度 {dim:g}）と{bgn_}の比が、最悪の背景で {ratio:.2f} になり、{look_mod.COUNTER_MIN_CONTRAST} を割ります。"
+                                            f"dims を上げるか、sent_accent を false にしてください")
+                leading = float(self.theme["fonts"][cp["font_role"]].get("leading", 1.2))
+                h_c = op.n_rows * sent_px * leading
+                top_j = oj.anchor[1] - oj.block_h / 2           # 歌っている行の1段目の上端（text_top・text_baseline・text_y のどれで書いた行でも同じ値）
+                gap = gap_ratio * oj.size
+                top_c = top_j - gap - h_c
+                cd = dict(cp, max_px=sent_px, min_px=sent_px, text_top=top_c)
+                cd.pop("text_baseline", None)
+                if not sent_accent:
+                    cd["accent_mode"] = "none"
+                    cd.pop("accent_rows", None)
+                    cd.pop("accent_idx", None)
+                colors = (pal_p["text"], pal_j.get("stroke", pal_j["bg"]), pal_p.get("accent", pal_p["text"]))
+                oc = _Cut(cd, self.sprites, colors, pal_j["bg"], op.beats, look=self._look_context(cp))
+                if oc.size != sent_px or oc.n_rows != op.n_rows or abs(oc.anchor[1] - oc.block_h / 2 - top_c) > 1e-6:
+                    raise LookError(f"{where}：送った行の写しが指定どおりに組めません（大きさ {oc.size}px・{oc.n_rows}段。指定 {sent_px}px・{op.n_rows}段）")
+                dur_p, dur_j = cp["end"] - cp["start"], cj["end"] - cj["start"]
+                bc = [b_ for b_ in (oc.glyph_box(g_, self._last_state_t(pp) - cp["start"], dur_p) for g_ in oc.glyphs) if b_ is not None]
+                bj = [b_ for b_ in (oj.glyph_box(g_, self._last_state_t(j) - cj["start"], dur_j) for g_ in oj.glyphs) if b_ is not None]
+                if bc and bj and max(b_[3] for b_ in bc) > min(b_[1] for b_ in bj) + 1e-6:
+                    raise LookError(f"{where}：送った行の写しの下端 {max(b_[3] for b_ in bc):.1f}px が、歌っている行の上端 {min(b_[1] for b_ in bj):.1f}px に重なります"
+                                    f"（gap_ratio を上げるか、この境目で group を分けてください）")
+                self._up_of.setdefault(j, []).append({"p": pp, "cut": oc, "until": until, "dim": dim, "line": k, "text_top": top_c, "gap": gap, "end": ends[k - 1]})
 
     # --- 裏写り（C2。T39 回3）：切れ目で、前の紙の字が左右反転・ぼけ・ごく薄く、背景のすぐ上（点の層・読み字より下）に透ける ---
 
@@ -5496,14 +5700,15 @@ class KineticRenderer:
         if ref is None:
             raise RuntimeError(f"役 '{c['font_role']}' の書体が解決されていません")
         row_fonts = {}
-        for k, role in (c.get("row_roles") or {}).items():     # 縦組みの段ごとの書体（T35 L2）
+        for k, role in (c.get("row_roles") or {}).items():     # 段ごとの書体（縦組み T35 L2・横組み）
             rr = self._fonts.get(role)
             if rr is None:
                 raise RuntimeError(f"段の役 '{role}' の書体が解決されていません")
             row_fonts[int(k)] = look_mod.FontRef(rr["path"], rr["index"])
+        max_px, min_px = look_mod.role_limits(self.theme["fonts"], c["font_role"], c.get("row_roles"))   # 段ごとの役がある行は厳しい方（arrange_vertical と同じ関数）
         return {"font": look_mod.FontRef(ref["path"], ref["index"]), "row_fonts": row_fonts,
                 "tracking": float(spec.get("tracking", 0.0)), "leading": float(spec.get("leading", 1.2)),
-                "min_px": spec.get("min_px", 60), "max_px": spec.get("max_px", 150),
+                "min_px": min_px, "max_px": max_px,
                 "thicken": spec.get("thicken"), "layer_outline": spec.get("layer_outline"),
                 "text_width": self._text_width, "strict": self._strict,
                 "glow": (self.theme.get("parts") or {}).get("glow"),
@@ -6280,6 +6485,10 @@ class KineticRenderer:
             for p, dim in self._stack_prev.get(j, ()):
                 # 残した列（stack）。前の行の最後の状態（表示の終わりの1フレーム前。退場は swap だけなので掛け率は 1）を dim で描く
                 self.cuts[p].draw(frame, self._last_state_t(p), self.sprites, bg_cam, dim=dim)
+            for rec in self._up_of.get(j, ()):
+                # 送った行の写し（page.axis: "up"）。歌っている行 j の入りのコマ（handoff）から、消す時刻の前まで。動かさずに跳ぶ（関門①）
+                if self.handoff[j] - 1e-9 <= t < rec["until"]:
+                    rec["cut"].draw(frame, self._last_state_t(rec["p"]), self.sprites, bg_cam, dim=rec["dim"], alpha_step=100)
             if self._page_of:
                 self._fx_evict(j)
                 for p, pdx, pa in self._page_state(j, t):
@@ -6700,6 +6909,31 @@ def _has_layers(c):
     return bool(c.get("layout_design")) and kinetic_layout.has_layers(c["layout"], c["layout_design"])
 
 
+def _resolve_row_reveal(c, spec, match_result):
+    """row_reveal の {"<段番号>": "word" | 秒} を {"<段番号>": 絶対時刻（秒）} に直す。段の番号が段の数以上・時刻が行の表示の外（開始より前・表示の終わり以降）なら止める"""
+    import look
+
+    rows = c["rows"]
+    out = {}
+    for key, v in sorted(spec.items(), key=lambda kv: int(kv[0])):
+        ri = int(key)
+        if ri >= len(rows):
+            raise look.LookError(f"direction: 行{c['index']} の row_reveal の段番号 {key} が、段の数（{len(rows)}）以上です")
+        if v == "word":
+            time_of = match_result[0]
+            off = sum(len(r) for r in rows[:ri])
+            hit = [k for k in time_of if off <= k < off + len(rows[ri])]
+            if not hit:
+                raise look.LookError(f"direction: 行{c['index']} の row_reveal[{key}]: 段 {key} に単語へ対応した字がありません。秒（絶対時刻）で書いてください")
+            t = float(time_of[min(hit)])
+        else:
+            t = float(v)
+        if not c["start"] - 1e-6 <= t < c["end"]:
+            raise look.LookError(f"direction: 行{c['index']} の row_reveal[{key}]＝{t:.3f}秒が、行の表示（{c['start']:.3f}〜{c['end']:.3f}秒）の外です")
+        out[str(ri)] = round(t, 3)
+    return out
+
+
 def apply_direction(plan, direction, vdefaults, alignment=None, words=None, use_lcs=False, notes=None, theme=None):
     """build_plan の後に、曲の演出（direction）を当てる。
     direction のある曲は、自動割り当て（装飾・質感・保持・退場・背景処理・下敷き・切替・強調・コマ打ち・フラッシュ・
@@ -6728,6 +6962,23 @@ def apply_direction(plan, direction, vdefaults, alignment=None, words=None, use_
                   "wipe": "straight", "emphasis": False, "koma": 0, "flash": False,
                   "echo": False, "camera": "still", "creep": 0.0, "shake": 0, "land_zoom": 0.0,
                   "beat_zoom": 0.0})
+        if direction.get("latin_row_chars") is not None and c.get("latin"):
+            # 英語の行の1段の上限を曲ごとに（build_plan は定数 LATIN_ROW_CHARS で折っている。グロウルの行も同じ値）。段の折りは _split_latin_rows の1か所
+            c["rows"] = _split_latin_rows(c["text"], int(direction["latin_row_chars"]))
+        if it.get("row_words"):
+            # 英語の行の段を、段ごとの語の数で決める（row_lengths の英語版。読点・上限による自動の切れ目より優先する。語は増減しない）
+            if not c.get("latin"):
+                raise look.LookError(f"direction: 行{c['index']} の row_words は英語の行だけに書けます（日本語の行は row_lengths・break_after）")
+            words_rw = c["text"].split()
+            if sum(it["row_words"]) != len(words_rw):
+                raise look.LookError(f"direction: 行{c['index']} の row_words {it['row_words']} の合計 {sum(it['row_words'])} が、"
+                                     f"行の語の数 {len(words_rw)}（空白で分けた数）と違います")
+            pos_rw, rows_rw = 0, []
+            for n_ in it["row_words"]:
+                rows_rw.append(" ".join(words_rw[pos_rw:pos_rw + n_]))
+                pos_rw += n_
+            c["rows"] = rows_rw
+            c["row_words"] = list(it["row_words"])
         entrance = it.get("entrance", "cut")
         if entrance not in kinetic_parts.entrance_names(direction=True):
             raise RuntimeError(f"direction 行{c['index']}: 入り '{entrance}' は未対応です（{', '.join(kinetic_parts.entrance_names(direction=True))}）")
@@ -6769,6 +7020,12 @@ def apply_direction(plan, direction, vdefaults, alignment=None, words=None, use_
             c["bgfx"] = "deco:" + it["bgfx"]     # 増補の背景の絵（kinetic_deco の bg 群。書いた行だけ）
         if it.get("text_y") is not None:
             c["text_y"] = float(it["text_y"])    # 文字の中心位置（画面の高さに対する割合。既定 0.5。点の層の下で読み字を下寄りに置く等）
+        for k_ in ("text_left", "text_top"):
+            if it.get(k_) is not None:
+                c[k_] = float(it[k_])            # 全段の行の頭の x・1段目の上端の y（px。layout: center の横組みの行だけ。描画器 _Cut が当てる）
+        if it.get("turn") is not None:
+            c["turn"] = it["turn"]               # 行を90度倒す（"right"＝時計回り。上から下へ読む）。描画器 _Cut が base_angle・字の向き・位置を決める
+            c["turn_head"] = float(it["turn_head"])   # 倒した行の全段の頭（字の送りの原点）の y（px）
         if it.get("align_to_prev"):
             c["align_to_prev"] = True            # 前の行の先頭字の x にそろえる（描画器が、カットを組んだ後に当てる）
         if it.get("ink") is not None:
@@ -6819,7 +7076,8 @@ def apply_direction(plan, direction, vdefaults, alignment=None, words=None, use_
                         land = max(w0, floor)
             c["land"] = round(land, digits)
         # --- karaoke と break_after・row_lengths の単語の途中の警告（同じ対応表を使う）
-        need_match = entrance == "karaoke" or it.get("break_after") or it.get("row_lengths")
+        need_match = (entrance == "karaoke" or it.get("break_after") or it.get("row_lengths")
+                      or "word" in (it.get("row_reveal") or {}).values())
         match_result = None
         if need_match:
             if words is None:
@@ -6925,6 +7183,10 @@ def apply_direction(plan, direction, vdefaults, alignment=None, words=None, use_
                         mark(c, f"row_lengths[{k_}]＝{n_}：単語の途中で切っています（先頭から {off} 字目の後）")
                 else:
                     mark(c, f"row_lengths[{k_}]＝{n_}：単語の途中かは判定できません（隣の字が単語に対応していない）")
+        if it.get("row_reveal"):
+            # 段の一部を後から出す：段ごとの出の時刻（絶対時刻の秒）を決めてプランに入れる。"word" はその段で最初に単語に対応した字の単語の開始
+            # （break_after・row_lengths の警告と同じ対応表 match_result。新しい照合は作らない）。秒は耳で決めた値の上書き
+            c["row_reveal"] = _resolve_row_reveal(c, it["row_reveal"], match_result)
     for gi, st in enumerate(direction.get("stack") or []):
         a, b = st["lines"]
         for k in range(a, b + 1):
@@ -7009,10 +7271,7 @@ def arrange_vertical(plan, direction, theme, vdefaults, words=None, use_lcs=Fals
             vd = vdefaults.get(c.get("voice")) or {}
             role = c.get("font_role") or it.get("role") or vd.get("role") or theme.get("default_role")
             spec = theme["fonts"][role]
-            cap_role, min_role = spec.get("max_px", 150), spec.get("min_px", 60)
-            for rr in (c.get("row_roles") or {}).values():      # 段ごとの役がある行は、行の役と段の役のうち厳しい方（上限は小さい方、下限は大きい方。T35 L2）
-                cap_role = min(cap_role, theme["fonts"][rr].get("max_px", 150))
-                min_role = max(min_role, theme["fonts"][rr].get("min_px", 60))
+            cap_role, min_role = look.role_limits(theme["fonts"], role, c.get("row_roles"))     # 段ごとの役がある行は、行の役と段の役のうち厳しい方（T35 L2）。描画器の _look_context と同じ関数
             cap = int(c.get("max_px") or cap_role)
             min_px = int(c.get("min_px") or min_role)
         else:
@@ -7143,6 +7402,9 @@ def apply_accent_rows(plan):
         for k in (c.get("row_roles") or {}):       # 段ごとの書体の役（L2）の段番号の範囲
             if int(k) >= len(c["rows"]):
                 raise look.LookError(f"direction: 行{c['index']} の row_roles の段番号 {k} が、段の数（{len(c['rows'])}）以上です")
+        for k in (c.get("row_reveal") or {}):      # 段の一部を後から出す（row_reveal）の段番号の範囲
+            if int(k) >= len(c["rows"]):
+                raise look.LookError(f"direction: 行{c['index']} の row_reveal の段番号 {k} が、段の数（{len(c['rows'])}）以上です")
         if c.get("accent_mode") != "rows":
             continue
         rows = c["rows"]

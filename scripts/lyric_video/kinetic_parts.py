@@ -27,7 +27,7 @@ direction の名前の検査（入り・構図・保持・退場・装飾・行�
   since      出どころ。JIZURA は取り込み済みの MIT の字面ツール（THIRD_PARTY.md）。それ以外はこの組み立てで作ったもの
   status     候補 / 採用 / 見送り。見送りは自動の候補から外すだけで、コードも direction での名指しも残す
   direction  direction で名指しできるか。False は自動の割り当て専用（例：構図 grid、字の加工、下敷き、ワイプ）
-  where      direction の中の置き場の補足。空は「その群の項目」。page 群の back だけ "page"（page 直下の項目で、group の項目ではない）
+  where      direction の中の置き場の補足。空は「その群の項目」。page 群の back・axis だけ "page"（page 直下の項目で、group の項目ではない）
   entrance_alias  True は「入りの名前の欄（entrance）に書く別名」。erase は退場の動きだが、direction では entrance: erase と書き、
                   motion を erase にして右から消える退場を選ぶ。入りの検査（entrance_names）はこの別名も受け付ける
 
@@ -43,8 +43,8 @@ direction の名前の検査（入り・構図・保持・退場・装飾・行�
 この波では表に入れないもの（先送りの記録。落としたのではない）：
   - 行の項目のうち、値や指定で、名前を持つ仕掛けではないもの（voice・tail・end・role・palette・accent・max_px・tracking・impact・land・karaoke_land・solo・
     break_after・min_px・max_col_chars・ink・text_y・carry の指定値・accent_rows・row_roles・row_lengths・clear_cap・karaoke_cap・hidden・bouten・karaoke_at・
-    col_lengths・hold_amp・hold_hz）。counter も行の項目と曲全体の項目の両方にあるので、定義が決まるまで入れない
-  - direction の最上位のうち、配色・時間・声の指定（voices・look・key_word・bg_transitions・impacts・slam_voice・karaoke・counter・interludes・vertical・safe_area）。
+    col_lengths・hold_amp・hold_hz・row_words・text_left・text_top・row_reveal・turn・turn_head）。counter も行の項目と曲全体の項目の両方にあるので、定義が決まるまで入れない
+  - direction の最上位のうち、配色・時間・声の指定（voices・look・key_word・bg_transitions・impacts・slam_voice・karaoke・counter・interludes・vertical・safe_area・latin_row_chars）。
     interludes の kind は fx 群（間奏の効果）の名前を使う。points の kind は points 群
   - 送りの group の指定値（keep・dims・fade・shift_sec・out・readable・lines）
 
@@ -240,6 +240,12 @@ PARTS = {
         "enter": _p(note="歌っている行の不透明度の立ち上がり。0.3 秒以内"),
         "clear": _p(note="送られた行を位置のまま 0 へ消す"),
         "back": _p(where="page", note="裏写り。group の紙面を左右反転・ぼけ・ごく薄く背景のすぐ上に"),
+        "axis": _p(where="page", note="送る向き。x＝縦組みの右送り（既定）／up＝横組みの行を上へ送って残す（送った行は送った大きさで組み直した写し）"),
+        "sent_px": _p(note="axis: up。送った行の大きさ px（group の全部の送る行に同じ値）"),
+        "gap_ratio": _p(note="axis: up。送った塊の下端と歌っている行の1段目の上端の間（歌っている行の1段目の px × この値）"),
+        "sung_end": _p(note="axis: up。送る行ごとの歌い終わり E（秒）。消す時刻＝max(E, 次の行の開始)＋tail"),
+        "tail": _p(note="axis: up。送った行の余韻（秒）"),
+        "sent_accent": _p(note="axis: up。false なら送った行を差し色なし（全部の字を本文の色）で組む"),
     },
     # 曲全体の層：direction の最上位の項目で名指しする、名前を持つ層（look.DIRECTION_TOP_KEYS の名前はここから引く）
     "layer": {
@@ -466,7 +472,7 @@ def _exit_base(name):
     return "fade" if isinstance(name, str) and name.startswith("fade:") else name
 
 
-_PAGE_OPTIONS = ("focus", "trace", "soak", "pull", "enter", "clear")
+_PAGE_OPTIONS = ("focus", "trace", "soak", "pull", "enter", "clear", "sent_px", "gap_ratio", "sung_end", "tail", "sent_accent")
 
 
 def collect_used(cuts, items=None, interludes=(), points=(), *, has_direction=False, interludes_named=False,
