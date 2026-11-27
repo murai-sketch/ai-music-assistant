@@ -11,6 +11,7 @@ W6（kinetic_motion）の動きを、1カット（kinetic._Cut）の中で走ら
 座標：Out の座標は行の座標（アンカーからの相対。傾き base_angle をかける前）。回転は時計回りが正（PIL の rotate の符号は反対なので、tuple の angle には -rot を入れる）。
 """
 
+import collections
 import math
 
 import numpy as np
@@ -317,11 +318,19 @@ def _outline(img, rgb, px):
     return out
 
 
+def motion_geom(w, h, sx, sy, skew, angle):
+    """motion_image の丸め（倍率 0.02・斜め 0.5度・回転 1度）と、縮めた後の大きさ round(w·|sx|)・round(h·|sy|)。(sx, sy, skew, angle, nw, nh)。
+    motion_image が使い、検査（kinetic._head_screen の part_point）も同じ関数で読む（丸めの式を2か所に持たない）"""
+    q = lambda v, s: round(v / s) * s
+    sx, sy, skew, angle = q(sx, 0.02), q(sy, 0.02), q(skew, 0.5), round(angle)
+    return sx, sy, skew, angle, max(int(round(w * abs(sx))), 1), max(int(round(h * abs(sy))), 1)
+
+
 def motion_image(sprites, key, img, sx, sy, skew, angle, alpha, clipx, clipy, ct, cr, tint, outline, out_rgb):
     """W6 の描画用の画像（横伸縮 sx・sy は倍率。負は反転。skew は度）。作ったものは sprites.xform に入れる（鍵に全部の入力を含める）"""
-    q = lambda v, s: round(v / s) * s
     # 鍵に入れた量子化した値で作る（量子化する前の値で作ると、同じ鍵に違う画像が入る：入りの途中の大きさ 1.009 で作った画像を、止まっている 1.0 の字が使ってしまう）
-    sx, sy, skew, angle, alpha = q(sx, 0.02), q(sy, 0.02), q(skew, 0.5), round(angle), round(alpha * 20) / 20
+    sx, sy, skew, angle, _nw, _nh = motion_geom(img.size[0], img.size[1], sx, sy, skew, angle)
+    alpha = round(alpha * 20) / 20
     ct, cr = round(ct * 20) / 20, round(cr * 20) / 20
     clipx = None if clipx is None else (round(clipx[0] / 2) * 2, round(clipx[1] / 2) * 2)
     clipy = None if clipy is None else (round(clipy[0] / 2) * 2, round(clipy[1] / 2) * 2)
@@ -356,7 +365,7 @@ def motion_image(sprites, key, img, sx, sy, skew, angle, alpha, clipx, clipy, ct
     mir = sx < 0
     if mir:
         im = ImageOps.mirror(im)
-    nw, nh = max(int(round(w * abs(sx))), 1), max(int(round(h * abs(sy))), 1)
+    nw, nh = _nw, _nh
     if (nw, nh) != (w, h):
         im = im.resize((nw, nh), Image.BILINEAR)
     if skew:
@@ -523,24 +532,107 @@ def draw_shadow(o, frame, tl, dur, sprites, dim):
         if im is None:
             continue
         px, py = int(gcx - im.size[0] / 2), int(gcy - im.size[1] / 2)
-        for axis, lo, hi in windows:
-            if axis == "x":
-                a0, a1 = int(round(ax + lo)), int(round(ax + hi))
-                c0, c1 = max(a0 - px, 0), min(a1 - px, im.size[0])
-                if c1 <= c0:
-                    im = None
-                    break
-                im = _crop_keep(im, (c0, 0, c1, im.size[1]))
-            else:
-                a0, a1 = int(round(ay + lo)), int(round(ay + hi))
-                c0, c1 = max(a0 - py, 0), min(a1 - py, im.size[1])
-                if c1 <= c0:
-                    im = None
-                    break
-                im = _crop_keep(im, (0, c0, im.size[0], c1))
+        im = _window_cut(im, px, py, windows, ax, ay)
         if im is None:
             continue
         frame.paste(im, (px, py), im)
+
+
+# 字1つ分の描かれる画像の1枚（小片に割った字は小片ごとに1枚）。w・h は motion_image に渡した元の画像の大きさ、sx・sy・skew・ang は渡した値（丸める前）、
+# cx・cy は元の画像の中心が「字の画像の中心」からどれだけずれているか（小片のとき。丸ごとの字は 0）、sub は差し替えの字、rect は小片の元の画像での範囲（x0, x1, y0, y1。丸ごとなら None）
+Part = collections.namedtuple("Part", "im px py w h cx cy sx sy skew ang sub rect")
+
+
+def _window_cut(im, px, py, windows, ax, ay):
+    """窓（行の座標の範囲。傾きの無い行では画面の軸と同じ）の外を透明にする。画像の大きさ・位置は変えない。窓の外に出きって何も残らなければ None。
+    描く側（draw_motion）・影（draw_shadow）・検査（kinetic._head_screen が使う glyph_parts）が、この1つの関数を通る"""
+    for axis, lo, hi in windows:
+        if axis == "x":
+            a0, a1 = int(round(ax + lo)), int(round(ax + hi))
+            c0, c1 = max(a0 - px, 0), min(a1 - px, im.size[0])
+            if c1 <= c0:
+                return None
+            im = _crop_keep(im, (c0, 0, c1, im.size[1]))
+        else:
+            a0, a1 = int(round(ay + lo)), int(round(ay + hi))
+            c0, c1 = max(a0 - py, 0), min(a1 - py, im.size[1])
+            if c1 <= c0:
+                return None
+            im = _crop_keep(im, (0, c0, im.size[0], c1))
+    return im
+
+
+def glyph_parts(o, sprites, g, gi, outs, tl, dur, dim=1.0, eoff=None, hold=True):
+    """字 g（o.glyphs の gi 番目）を時刻 tl に画面へ描く画像の一覧 (parts, why)。draw_motion（描く側）と検査（kinetic._head_screen）が同じこの関数を通る。
+    parts は Part の並び（描かれない字は空）、why は描かれない理由の文（描かれるときは None）。outs は Runtime.outs（検査は保持を外したもの）、hold=False は glyph_state の保持の動きを足さない、
+    eoff は行の複写（echo）のずれ。貼る位置は描く側と同じ int の位置（px, py）"""
+    rt = o.mot
+    base_angle = o.base_angle
+    rad = math.radians(base_angle)
+    ca, sa = math.cos(rad), math.sin(rad)
+    ax, ay = o.anchor
+    windows = [out.window for _ph, _nm, out in outs if out.window is not None]
+    pal = rt.pal()
+    dx, dy, scale, angle, alpha, ct, cr = o.glyph_state(g, tl, dur, hold=hold)
+    if dim != 1.0:
+        alpha *= dim
+    if alpha <= 0.02:
+        return [], "字が描かれていません（不透明度 0.02 以下）"
+    ex = rt.extras(gi, outs)
+    gcx, gcy = o.glyph_center(g, scale, dx, dy)
+    if eoff is not None:
+        gcx += eoff[0] * ca - eoff[1] * sa
+        gcy += eoff[0] * sa + eoff[1] * ca
+        alpha *= eoff[2]
+    total = base_angle + angle + g["angle"]
+    key, img = g["key"], g["img"]
+    sx = sy = 1.0
+    skew = 0.0
+    tint = None
+    outline = False
+    clipx = clipy = None
+    sub = False
+    if ex is not None:
+        sx, sy, skew = ex["sx"], ex["sy"], ex["skew"]
+        tint = ex["color"]
+        outline = ex["outline"]
+        clipx, clipy = ex["clipx"], ex["clipy"]
+        if ex["ch"] is not None:
+            got = _sub_sprite(o, sprites, g, ex["ch"], tint)
+            if got is not None:
+                key, img = got
+                tint = None if ex["color"] is not None else tint
+                sub = True
+    if ex is not None and ex["pieces"] is not None:
+        got = _piece_parts(o, sprites, g, ex, gcx, gcy, scale, total, alpha, sx, sy, tint, ct, cr, ca, sa)
+        if got is not None:
+            return got, (None if got else "点を含む小片が描かれていません")
+    out_rgb = tint if tint is not None else pal["text"]
+    im = motion_image(sprites, key, img, sx * scale, sy * scale, skew, total, alpha, clipx, clipy, ct, cr, tuple(tint) if tint is not None else None,
+                      outline, tuple(out_rgb))
+    if im is None:
+        return [], "字の画像を作れません"
+    px, py = int(gcx - im.size[0] / 2), int(gcy - im.size[1] / 2)
+    im = _window_cut(im, px, py, windows, ax, ay)
+    if im is None:
+        return [], "字が窓の外で描かれていません"
+    return [Part(im, px, py, img.size[0], img.size[1], 0.0, 0.0, sx * scale, sy * scale, skew, total, sub, None)], None
+
+
+def part_point(part, lx, ly):
+    """Part の元の画像の点（字の画像の中心からの (lx, ly)・画像の px・y は下向き）が、画面のどこに描かれるか（連続の座標）と、その点の画素が描かれているか。
+    描いた画像の貼る位置 (px, py) と大きさの中心を支点に、motion_image と同じ丸め（motion_geom）・縮めた後の大きさの比（nw／w）・斜め・回転を当てる"""
+    sx, sy, skew, ang, nw, nh = motion_geom(part.w, part.h, part.sx, part.sy, part.skew, part.ang)
+    u = (lx - part.cx) * (nw / part.w) * (-1.0 if sx < 0 else 1.0)
+    v = (ly - part.cy) * (nh / part.h)
+    if skew:
+        u += math.tan(math.radians(skew)) * v
+    th = math.radians(ang)
+    X = part.px + part.im.size[0] / 2 + u * math.cos(th) + v * math.sin(th)
+    Y = part.py + part.im.size[1] / 2 - u * math.sin(th) + v * math.cos(th)
+    ix, iy = int(math.floor(X - part.px)), int(math.floor(Y - part.py))
+    drawn = 0 <= ix < part.im.size[0] and 0 <= iy < part.im.size[1] and part.im.getpixel((ix, iy))[3] > 0
+    return X, Y, drawn
 
 
 def draw_motion(o, frame, tl, dur, sprites, dim, alpha_step):
@@ -552,77 +644,17 @@ def draw_motion(o, frame, tl, dur, sprites, dim, alpha_step):
     ca, sa = math.cos(rad), math.sin(rad)
     ax, ay = o.anchor
     mask = echo = None
-    windows = []
     for _ph, _nm, out in outs:
         if out.mask is not None:
             mask = out.mask
         if out.echo is not None:
             echo = out.echo
-        if out.window is not None:
-            windows.append(out.window)
-    pal = rt.pal()
 
     def render(eoff):
         items = []
         for gi, g in enumerate(o.glyphs):
-            dx, dy, scale, angle, alpha, ct, cr = o.glyph_state(g, tl, dur)
-            if dim != 1.0:
-                alpha *= dim
-            if alpha <= 0.02:
-                continue
-            ex = rt.extras(gi, outs)
-            gcx, gcy = o.glyph_center(g, scale, dx, dy)
-            if eoff is not None:
-                gcx += eoff[0] * ca - eoff[1] * sa
-                gcy += eoff[0] * sa + eoff[1] * ca
-                alpha *= eoff[2]
-            total = base_angle + angle + g["angle"]
-            key, img = g["key"], g["img"]
-            sx = sy = 1.0
-            skew = 0.0
-            tint = None
-            outline = False
-            clipx = clipy = None
-            if ex is not None:
-                sx, sy, skew = ex["sx"], ex["sy"], ex["skew"]
-                tint = ex["color"]
-                outline = ex["outline"]
-                clipx, clipy = ex["clipx"], ex["clipy"]
-                if ex["ch"] is not None:
-                    sub = _sub_sprite(o, sprites, g, ex["ch"], tint)
-                    if sub is not None:
-                        key, img = sub
-                        tint = None if ex["color"] is not None else tint
-            if ex is not None and ex["pieces"] is not None:
-                got = _piece_items(o, sprites, g, ex, gcx, gcy, scale, total, alpha, sx, sy, tint, ct, cr, ca, sa)
-                if got is not None:
-                    items.extend(got)
-                    continue
-            out_rgb = tint if tint is not None else pal["text"]
-            im = motion_image(sprites, key, img, sx * scale, sy * scale, skew, total, alpha, clipx, clipy, ct, cr, tuple(tint) if tint is not None else None,
-                              outline, tuple(out_rgb))
-            if im is None:
-                continue
-            px, py = int(gcx - im.size[0] / 2), int(gcy - im.size[1] / 2)
-            # 窓（行の座標の範囲。傾きの無い行では画面の軸と同じ）：窓の外を描かない
-            for axis, lo, hi in windows:
-                if axis == "x":
-                    a0, a1 = int(round(ax + lo)), int(round(ax + hi))
-                    c0, c1 = max(a0 - px, 0), min(a1 - px, im.size[0])
-                    if c1 <= c0:
-                        im = None
-                        break
-                    im = _crop_keep(im, (c0, 0, c1, im.size[1]))
-                else:
-                    a0, a1 = int(round(ay + lo)), int(round(ay + hi))
-                    c0, c1 = max(a0 - py, 0), min(a1 - py, im.size[1])
-                    if c1 <= c0:
-                        im = None
-                        break
-                    im = _crop_keep(im, (0, c0, im.size[0], c1))
-            if im is None:
-                continue
-            items.append((im, px, py))
+            parts, _why = glyph_parts(o, sprites, g, gi, outs, tl, dur, dim, eoff)
+            items.extend((pt.im, pt.px, pt.py) for pt in parts)
         return items
 
     layers = [render(None)]
@@ -665,8 +697,8 @@ def _crop_keep(im, box):
     return out
 
 
-def _piece_items(o, sprites, g, ex, gcx, gcy, scale, total, alpha, sx, sy, tint, ct, cr, ca, sa):
-    """字を格子の小片に割って、小片ごとに動かす。[(画像, x, y)]。全部の小片が「そのまま」なら None（字を丸ごと描く＝継ぎ目を出さない）"""
+def _piece_parts(o, sprites, g, ex, gcx, gcy, scale, total, alpha, sx, sy, tint, ct, cr, ca, sa):
+    """字を格子の小片に割って、小片ごとに動かす。[Part]（小片ごとの画像と、元の画像での範囲 rect）。全部の小片が「そのまま」なら None（字を丸ごと描く＝継ぎ目を出さない）"""
     nx, ny, fn = ex["pieces"]
     img, key = g["img"], g["key"]
     w, h = img.size
@@ -702,7 +734,8 @@ def _piece_items(o, sprites, g, ex, gcx, gcy, scale, total, alpha, sx, sy, tint,
                               tuple(tint) if tint is not None else None, False, tuple(tint) if tint is not None else (255, 255, 255))
             if im is None:
                 continue
-            res.append((im, int(px_ - im.size[0] / 2), int(py_ - im.size[1] / 2)))
+            res.append(Part(im, int(px_ - im.size[0] / 2), int(py_ - im.size[1] / 2), pim.size[0], pim.size[1], lx, ly,
+                            sx * scale * psx, sy * scale * psy, 0.0, total - rot, False, (x0, x1, y0, y1)))
     if all_id:
         return None
     return res

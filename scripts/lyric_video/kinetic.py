@@ -2564,8 +2564,8 @@ class _Cut:
         return m[id(g)]
 
     def _piece_cells(self, g, ex, gcx, gcy, scale, alpha):
-        """小片に割った字の、小片ごとの置き場（描く側 _piece_items と同じ位置の式）。[(r, geom)]：r は小片の動き（None＝描かない、"id"＝そのまま、タプル）、
-        geom＝(x0, x1, y0, y1, px_, py_, sx_, sy_, rot)（小片の画像の範囲、画面の中心、横縦の倍率、小片の回転〔度〕）。描く小片でなければ geom は None。_piece_box（箱）と _head_screen（頭の点）が使う"""
+        """小片に割った字の、小片ごとの置き場（描く側 _piece_parts と同じ位置の式）。[(r, geom)]：r は小片の動き（None＝描かない、"id"＝そのまま、タプル）、
+        geom＝(x0, x1, y0, y1, px_, py_, sx_, sy_, rot)（小片の画像の範囲、画面の中心、横縦の倍率、小片の回転〔度〕）。描く小片でなければ geom は None。_piece_box（箱）が使う"""
         nx, ny, fn = ex["pieces"]
         w, h = g["img"].size
         rad = math.radians(self.base_angle)
@@ -2595,7 +2595,7 @@ class _Cut:
         return res
 
     def _piece_box(self, g, ex, gcx, gcy, scale, tr, alpha):
-        """小片に割った字の外接（描く側 _piece_items と同じ位置の式）。None＝全部の小片が「そのまま」（字を丸ごと描く＝丸ごとの箱を使う）、False＝描く小片が無い"""
+        """小片に割った字の外接（描く側 _piece_parts と同じ位置の式）。None＝全部の小片が「そのまま」（字を丸ごと描く＝丸ごとの箱を使う）、False＝描く小片が無い"""
         w, h = g["img"].size
         xs0 = ys0 = float("inf")
         xs1 = ys1 = float("-inf")
@@ -4162,74 +4162,38 @@ class KineticRenderer:
         return res
 
     def _head_screen(self, j, g, loc, t):
-        """検査用：行 j の字 g の画像の中の点 loc（画像の中心からの (x, y)・画像の px・y は下向き）が、時刻 t に画面のどこへ描かれるか（旧来のカメラと増補のカメラの後）。
-        字の位置・大きさ・回転は glyph_state（W6 の字ごとの動きと行まるごとの動きを畳んだもの。保持は入れない）、横伸縮・斜め・小片は Runtime.extras（保持は入れない）を、
-        描く側 motion_image と同じ丸め（倍率 0.02・斜め 0.5度・回転 1度）で当てる。描かれない（不透明度 0.02 以下・小片が無い・窓で切られる・字が差し替わっている）ときは文字列で理由を返す"""
+        """検査用：行 j の字 g の画像の中の点 loc（画像の中心からの (x, y)・画像の px・y は下向き）が、時刻 t に画面のどこへ描かれるか（旧来のカメラと増補のカメラの前）。
+        描く側と同じ関数 kinetic_motion_rt.glyph_parts で字の画像を作り（保持は入れない＝hold=False・保持の outs も外す。窓・小片・差し替えもその中で当たる）、
+        描いた画像の整数の貼る位置と大きさを支点に点を移す（kinetic_motion_rt.part_point。丸め・縮めた後の大きさの比・斜め・回転は motion_image と同じ関数）。式の写しは持たない。
+        描かれない（不透明度 0.02 以下・点を含む小片が無い・窓で切られる・点の画素が描かれていない・字が差し替わっている）ときは文字列で理由を返す"""
         c, o = self.plan[j], self.cuts[j]
         dur = c["end"] - c["start"]
         tl = self._cut_time(j, t) - c["start"]
-        dx, dy, scale, angle, alpha, ct, cr = o.glyph_state(g, tl, dur, hold=False)
-        if alpha <= 0.02:
-            return "字が描かれていません（不透明度 0.02 以下）"
-        gi = o._glyph_index(g)
         outs = [x for x in o.mot.outs(tl, dur) if x[0] != "hold"]
-        ex = o.mot.extras(gi, outs)
-        gcx, gcy = o.glyph_center(g, scale, dx, dy)
-        total = o.base_angle + angle + g["angle"]
-        q = lambda v, s_: round(v / s_) * s_
-        sx = sy = 1.0
-        skew = 0.0
+        parts, why = kinetic_motion_rt.glyph_parts(o, o._shared, g, o._glyph_index(g), outs, tl, dur, hold=False)
+        if why:
+            return why
+        if any(pt.sub for pt in parts):
+            return "字が別の字に差し替わっています"
+        w, h = g["img"].size
         lx, ly = float(loc[0]), float(loc[1])
-        rot_deg = total
-        if ex is not None:
-            if ex["ch"] is not None:
-                return "字が別の字に差し替わっています"
-            sx, sy, skew = ex["sx"], ex["sy"], ex["skew"]
-            if ex["pieces"] is not None:
-                got = None
-                w, h = g["img"].size
-                cells = o._piece_cells(g, ex, gcx, gcy, scale, alpha)
-                col, row = lx + w / 2, ly + h / 2
-                for r, geom in cells:
-                    if geom is None:
-                        continue
-                    x0, x1, y0, y1, px_, py_, psx_, psy_, rot = geom
-                    if x0 <= col < x1 and y0 <= row < y1:
-                        got = (r, geom)
-                        break
-                if got is None:
-                    if all(r == "id" for r, _g in cells):
-                        got = None            # 全部そのまま＝字を丸ごと描く（下の通常の式）
-                    else:
-                        return "点を含む小片が描かれていません"
-                if got is not None:
-                    r, (x0, x1, y0, y1, px_, py_, psx_, psy_, rot) = got
-                    ox, oy = col - (x0 + x1) / 2, row - (y0 + y1) / 2
-                    ox, oy = ox * q(scale * psx_, 0.02), oy * q(scale * psy_, 0.02)
-                    th = math.radians(round(total - rot))
-                    return (px_ + ox * math.cos(th) + oy * math.sin(th), py_ - ox * math.sin(th) + oy * math.cos(th))
-        # 字の画像の中で隠れている点（窓 clipx・clipy と、字の上・右を切る ct・cr。motion_image と同じ丸めと切り方）は、描かれていない
-        iw, ih = g["img"].size
-        col, row = int(round(lx + iw / 2)), int(math.floor(ly + ih / 2 - 1e-9))
-        cx_, cy_ = ex["clipx"] if ex is not None else None, ex["clipy"] if ex is not None else None
-        if cx_ is not None and not (int(round(iw / 2 + round(cx_[0] / 2) * 2)) <= col < int(round(iw / 2 + round(cx_[1] / 2) * 2))):
-            return "点が窓（横）で隠れて描かれていません"
-        if cy_ is not None and not (int(round(ih / 2 + round(cy_[0] / 2) * 2)) <= row < int(round(ih / 2 + round(cy_[1] / 2) * 2))):
-            return "点が窓（縦）で隠れて描かれていません"
-        ct_, cr_ = round(ct * 20) / 20, round(cr * 20) / 20
-        if ct_ > 0 and row < int(ih * ct_) or cr_ > 0 and col >= max(int(iw * (1 - cr_)), 0):
-            return "点が字の切り（上・右）で隠れて描かれていません"
-        lx, ly = lx * q(sx * scale, 0.02), ly * q(sy * scale, 0.02)
-        if skew:
-            lx += math.tan(math.radians(q(skew, 0.5))) * ly
-        th = math.radians(round(rot_deg))
-        X, Y = gcx + lx * math.cos(th) + ly * math.sin(th), gcy - lx * math.sin(th) + ly * math.cos(th)
-        for _ph, _nm, out in outs:
-            if out.window is not None:
-                axis, lo, hi = out.window
-                ax, ay = o.anchor
-                if axis == "x" and not (round(ax + lo) <= X < round(ax + hi)) or axis != "x" and not (round(ay + lo) <= Y < round(ay + hi)):
-                    return "点が窓の外で描かれていません"
+        col, row = lx + w / 2, ly + h / 2
+        part = None
+        for pt in parts:
+            if pt.rect is None or (pt.rect[0] <= col < pt.rect[1] and pt.rect[2] <= row < pt.rect[3]):
+                part = pt
+                break
+        if part is None:
+            return "点を含む小片が描かれていません"
+        # 点のすぐそばのインクの画素（元の画像で、点の列・点の行〔点が行の境目なら、その上の行〕から右へ2つまで、無ければ同じ列で最も近い行）が、描いた画像で描かれているか
+        # （窓 clipx・clipy・ct・cr・多角形の窓の外は描かれない）。点がインクの上に無い字（ベースラインの近くにインクの無い字）でも誤って「隠れている」にしない
+        a = np.asarray(g["img"].getchannel("A"))
+        r0, c0 = min(max(int(math.floor(row - 1e-9)), 0), h - 1), min(max(int(round(col)), 0), w - 1)
+        cand = [(r0, min(c0 + d, w - 1)) for d in range(3)] + [(min(max(r0 + s_ * d, 0), h - 1), c0) for d in range(1, h) for s_ in (1, -1)]
+        hit = next(((rr, cc) for rr, cc in cand if a[rr, cc] >= 128), None)
+        if hit is not None and not kinetic_motion_rt.part_point(part, hit[1] + 0.5 - w / 2, hit[0] + 0.5 - h / 2)[2]:
+            return "点が窓・切りで隠れて描かれていません"
+        X, Y, _drawn = kinetic_motion_rt.part_point(part, lx, ly)
         return (X, Y)
 
     def _screen_point(self, t, p):
