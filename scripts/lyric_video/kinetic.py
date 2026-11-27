@@ -4241,6 +4241,13 @@ class KineticRenderer:
                 if oc.size != sent_px or oc.n_rows != op.n_rows or abs(oc.anchor[1] - oc.block_h / 2 - top_c) > 1e-6:
                     raise LookError(f"{where}：送った行の写しが指定どおりに組めません（大きさ {oc.size}px・{oc.n_rows}段。指定 {sent_px}px・{op.n_rows}段）")
                 dur_p, dur_j = cp["end"] - cp["start"], cj["end"] - cj["start"]
+                # 写しは入りをやり直さない（C2・X1-1）：W6 の入りが写しの描く時刻（最後の状態）より前に終わっていること
+                if getattr(oc, "mot", None) is not None:
+                    li_ = oc.mot.lens(dur_p)[0]
+                    t_last_ = self._last_state_t(pp) - cp["start"]
+                    if li_ >= t_last_ - 1e-9:
+                        raise LookError(f"{where}：送った行の写しが入りの途中の姿になります（入りの長さ {li_:.3f}秒 ≧ 写しを描く時刻 {t_last_:.3f}秒。"
+                                        f"入りを縮めるか、送った行の表示を伸ばしてください）")
                 bc = [b_ for b_ in (oc.glyph_box(g_, self._last_state_t(pp) - cp["start"], dur_p) for g_ in oc.glyphs) if b_ is not None]
                 bj = [b_ for b_ in (oj.glyph_box(g_, self._last_state_t(j) - cj["start"], dur_j) for g_ in oj.glyphs) if b_ is not None]
                 if bc and bj and max(b_[3] for b_ in bc) > min(b_[1] for b_ in bj) + 1e-6:
