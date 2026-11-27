@@ -2,7 +2,7 @@
  "principle": "retype",
  "name": "retype_nocursor_nomistype",
  "label": "打ち（カーソルなし・打ち間違えなし）",
- "note": "カーソルも打ち間違えも無し。字が打たれて現れる（T78 関門② 入4）",
+ "note": "カーソルも打ち間違えも無し。字が打たれて現れる",
  "phase": "enter",
  "dur": {
   "k": 0.55,

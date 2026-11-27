@@ -2,7 +2,7 @@
  "principle": "push_steps",
  "name": "push_in_settle",
  "label": "押し込み（最後の語を早めに止める）",
- "note": "push_in の step_frac を 0.75 から 0.43 に。最後の語が止まってから入りの終わりまで1コマ以上空き、最後のコマの頭のずれが 0（動き §14-2、T78 段2 S2-P1a）",
+ "note": "push_in の step_frac を 0.75 から 0.43 に。最後の語が止まってから入りの終わりまで1コマ以上空き、最後のコマの頭のずれが 0",
  "phase": "enter",
  "dur": {
   "k": 0.45,

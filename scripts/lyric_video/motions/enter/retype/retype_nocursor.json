@@ -2,7 +2,7 @@
  "principle": "retype",
  "name": "retype_nocursor",
  "label": "打ち直し（カーソルなし）",
- "note": "1字を打ち間違えて消し、打ち直す。カーソルは描かない（T78 関門② 入4）",
+ "note": "1字を打ち間違えて消し、打ち直す。カーソルは描かない",
  "phase": "enter",
  "dur": {
   "k": 0.55,

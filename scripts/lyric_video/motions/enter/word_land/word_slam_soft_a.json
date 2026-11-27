@@ -1,8 +1,8 @@
 {
  "principle": "word_land",
  "name": "word_slam_soft_a",
- "label": "語ごとスラム（衝撃を小さく）組 10＝22（字 143px）",
- "note": "word_slam の knock を 0.09 から 0.04 に。行10・22用（動き §14-2。名前は仮、監督に返して決める。T78 段2 S2-P1a）",
+ "label": "語ごとスラム（衝撃を小さく・大きい字向け）",
+ "note": "word_slam の knock を 0.09 から 0.04 に。大きい字の組向け（名前は仮）",
  "phase": "enter",
  "dur": {
   "k": 0.45,

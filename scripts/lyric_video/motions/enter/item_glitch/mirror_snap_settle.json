@@ -2,7 +2,7 @@
  "principle": "item_glitch",
  "name": "mirror_snap_settle",
  "label": "鏡文字（行き過ぎを小さく）",
- "note": "鏡文字の定まりの行き過ぎ（snap_back）を 2.2 から 0.25 に。最後のコマで行の頭のずれが C1（1px）に収まる値（動き §14-2、T78 段2 S2-P1a）",
+ "note": "鏡文字の定まりの行き過ぎ（snap_back）を 2.2 から 0.25 に。入りの最後のコマで行の頭のずれが 1px に収まる値",
  "phase": "enter",
  "dur": {
   "k": 0.45,
