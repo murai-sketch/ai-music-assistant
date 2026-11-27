@@ -4266,6 +4266,13 @@ class KineticRenderer:
             self.look_notes.append("入りの最後のコマの頭のずれ（C1。x＝各段の頭のインク左端〈ベースラインの高さ〉・y＝1段目のベースライン、最大）："
                                    + "、".join(f"行{n} {nm} x {dx_:.2f}px y {dy_:.2f}px" for n, (nm, _t, dx_, dy_) in sorted(self.head_settle_log.items())))
 
+    @staticmethod
+    def _sa_enter_box(sa, wide):
+        """入りの間の枠：上下は sa のまま、左右は wide（0＝画面の内側まで、-1e9＝画面の外も可）、右下の角は見ない"""
+        e = {k_: v_ for k_, v_ in sa.items() if k_ not in ("enter", "corner")}
+        e["left"] = e["right"] = wide
+        return e
+
     def _check_safe_area(self):
         """検査（止める）：direction の safe_area（暫定の枠。値は direction に書く）に、全フレーム（30fps）で、読み字の外接矩形（carry の移動・
         踏み込みの沈み・字ごとの入りの動き・画面の寄り（カメラ）を当てた後の位置）が入ること。入りの最初の2フレーム（字が見え始めてから2枚）は除く。
@@ -4290,9 +4297,7 @@ class KineticRenderer:
             sa_enter = None
             if k_enter is not None:
                 # 入りの間：上下は今の枠、左右と右下の角は画面の内側（0〜1080）まで。offscreen の入りは左右・右下の角を見ない（画面の外も許す）
-                wide = -1e9 if o.mot.names[0] in en_spec["offscreen"] else 0.0
-                sa_enter = {k_: v_ for k_, v_ in sa.items() if k_ not in ("enter", "corner")}
-                sa_enter["left"] = sa_enter["right"] = wide
+                sa_enter = self._sa_enter_box(sa, wide=-1e9 if o.mot.names[0] in en_spec["offscreen"] else 0.0)
             for k in range(k0, k1 + 1):
                 t = k / FPS
                 if j not in self._active(t):
@@ -4321,7 +4326,8 @@ class KineticRenderer:
                     raise LookError(f"行{c['index']}・{t:.2f}秒：読み字が安全域（safe_area）からはみ出します（{'、'.join(over)}）{phase}。"
                                     f"text_y・大きさ・carry・構図を見直してください。黙って縮めず止めました{self._align_hint(o)}")
         for j, recs in sorted(self._up_of.items()):
-            # 送った行の写し（page.axis: "up"）：描く区間（歌っている行の入りのコマ〜消す時刻）の全フレームで、写しの外接矩形（動かない）を同じ式で検査する
+            # 送った行の写し（page.axis: "up"）：描く区間
+            k_enter_j = self._enter_last_frame(j) if en_spec else None      # S2-K2：歌っている行 j の入りの最後のコマ（歌っている行と同じ境目。時刻を別に持たない）（歌っている行の入りのコマ〜消す時刻）の全フレームで、写しの外接矩形（動かない）を同じ式で検査する
             for rec in recs:
                 oc, cp = rec["cut"], self.plan[rec["p"]]
                 dur_p = cp["end"] - cp["start"]
@@ -4342,8 +4348,19 @@ class KineticRenderer:
                     x1 = W / 2 + z * (max(b_[2] for b_ in boxes) - W / 2) + sx
                     y0 = H / 2 + z * (min(b_[1] for b_ in boxes) - H / 2) + sy
                     y1 = H / 2 + z * (max(b_[3] for b_ in boxes) - H / 2) + sy
+                    if en_spec:
+                        # S2-K2：safe_area.enter を書いた曲だけ。カメラを掛ける前の箱（写しの置き場）は全区間・今の枠
+                        bx0, bx1 = min(b_[0] for b_ in boxes), max(b_[2] for b_ in boxes)
+                        by0, by1 = min(b_[1] for b_ in boxes), max(b_[3] for b_ in boxes)
+                        over = _safe_area_over(sa, bx0, by0, bx1, by1)
+                        if over:
+                            raise LookError(f"行{self.plan[rec['p']]['index']}の送った行（歌っているのは行{self.plan[j]['index']}・{t:.2f}秒）：カメラを掛ける前の写しの箱が安全域（safe_area）からはみ出します（{'、'.join(over)}）。"
+                                            f"黙って縮めず止めました。この境目で group を分けて（送らずに）ください")
                     x0, y0, x1, y1 = self._deco_box(t, (x0, y0, x1, y1))      # 増補のカメラの姿勢（S2-K1）
-                    over = _safe_area_over(sa, x0, y0, x1, y1)
+                    sa_c = sa
+                    if k_enter_j is not None and k < k_enter_j:
+                        sa_c = self._sa_enter_box(sa, wide=0.0)      # S2-K2：カメラを掛けた後の箱は、歌っている行の入りの間だけ左右・右下の角を画面の内側まで（上下 0・画面の外は不可＝offscreen の例外は当てない）
+                    over = _safe_area_over(sa_c, x0, y0, x1, y1)
                     if over:
                         raise LookError(f"行{self.plan[rec['p']]['index']}の送った行（歌っているのは行{self.plan[j]['index']}・{t:.2f}秒）：安全域（safe_area）からはみ出します（{'、'.join(over)}）。"
                                         f"黙って縮めず止めました。この境目で group を分けて（送らずに）ください")
