@@ -1,0 +1,13 @@
+{
+ "group": "cam",
+ "principle": "shear_kick",
+ "name": "shear_kick_settle",
+ "label": "シアーキック（入りの間だけ）",
+ "note": "蹴るのは入りの間に始まる語だけ。入りの終わりの 0.30秒前から入りの終わりの1コマ前までに、せん断・横のずれ・倍率の上乗せを 0 へ落とす。蹴りの大きさ・減衰は今のまま（動き §14-4、T78 段2 S2-P1b）。W6 の入りを持つ行にだけ使える",
+ "source": "knShearKick",
+ "params": {
+  "enter_only": true,
+  "settle_s": 0.3
+ },
+ "overlaps": "既存のカメラ punch（拍の寄りと傾き）と、語・拍で弾む見え方が少し重なる"
+}

@@ -4075,6 +4075,15 @@ class KineticRenderer:
             if j and c.get("align_to_prev") and self.shown_until[j - 1] < c["start"] - 1e-6:
                 self.look_notes.append(f"行{c['index']}：前の行はこの行の開始までに消えています（そろえは入れ替わりでは見えない。前の行の表示を開始まで残すには前の行の tail 等）")
 
+    def _enter_len(self, j):
+        """行 j の W6 の入りの長さ（秒。_enter_last_frame と同じ mot.lens の値）。W6 の入りが無い行は None（入りの間だけ動くカメラの意匠が止める）"""
+        mot = getattr(self.cuts[j], "mot", None)
+        if mot is None or not mot.names[0]:
+            return None
+        c = self.plan[j]
+        li = mot.lens(c["end"] - c["start"])[0]
+        return li if li > 0 else None
+
     def _enter_last_frame(self, j):
         """行 j（0 始まり）の W6 の入りの結果がまだ当たっている最後の 30fps のコマの番号（W6 の入りが無い行は None）。
         Runtime.outs が「p = tl / 入りの長さ < 1」のときだけ入りを結果に入れるので、そのコマの時刻を Runtime.outs そのものに問い合わせて決める（長さの計算を写さない）。
@@ -6935,7 +6944,8 @@ class KineticRenderer:
         for j in reversed(active):
             c = self.plan[j]
             if kinetic_deco.is_deco("cam", c.get("camera")):
-                return kinetic_deco.cam_pose(c["camera"], c, max(t - c["start"], 0.0), max(c["end"] - c["start"], 0.1), bg=fill if fill is not None else self._deco_bg(j, t))
+                return kinetic_deco.cam_pose(c["camera"], c, max(t - c["start"], 0.0), max(c["end"] - c["start"], 0.1), bg=fill if fill is not None else self._deco_bg(j, t),
+                                             enter_len=self._enter_len(j))
         return None
 
 

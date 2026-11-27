@@ -314,26 +314,59 @@ def card_flip(env, P):
     return {"sx": f, "s": 1.01, "skx": sk * 0.4, "x": env.W * 0.02 * math.sin(th * DEG) * d, "cover": False, "fill": env.bg}
 
 
-@register("cam", "shear_kick", {})
+def _enter_len(env, what):
+    """入りの間だけ動く版（enter_only）が使う、行の W6 の入りの長さ（秒）。入りの無い行では使えないので止める"""
+    li = getattr(env, "enter_len", None)
+    if li is None:
+        raise ValueError(f"カメラ {env.name} は、行の W6 の入り（entrance）の長さに合わせて{what}ます。この行には W6 の入りがありません。入りを持つ行にだけ使ってください")
+    return li
+
+
+def _smooth_down(lt, t0, t1):
+    """lt が t0 以前なら 1、t1 以後なら 0、間は滑らかに下がる"""
+    if lt <= t0:
+        return 1.0
+    if lt >= t1:
+        return 0.0
+    x = (lt - t0) / (t1 - t0)
+    return 1.0 - x * x * (3 - 2 * x)
+
+
+@register("cam", "shear_kick", {"enter_only": ("bool", False), "settle_s": ("num", 0.05, 1.0, 0.30)})
 def shear_kick(env, P):
     ts = _words(env)
     lt, K = env.lt, min(1.1, _km(env))
+    g = 1.0
+    if P.enter_only:
+        # 蹴るのは入りの間に始まる語だけ。入りの終わりの settle_s 秒前から、入りの終わりの1コマ前までに、せん断・横のずれ・倍率の上乗せを 0 へ落とす
+        li = _enter_len(env, "蹴りを止め")
+        ts = [x for x in ts if x < li] or ts[:1]
+        g = _smooth_down(lt, li - P.settle_s, li - 1.0 / 30)
     idx = max(0, cur_idx(ts, lt))
     since = lt - ts[idx]
     w = math.exp(-since * 8) * math.cos(since * 22)
     sg = 1 if idx % 2 else -1
     a = env.rr(5, 8, "a")
-    return {"skx": a * K * w * sg, "x": env.W * 0.006 * K * w * sg, "s": 1.02}
+    return {"skx": a * K * w * sg * g, "x": env.W * 0.006 * K * w * sg * g, "s": 1 + 0.02 * g}
 
 
-@register("cam", "jump_cut", {})
+@register("cam", "jump_cut", {"enter_only": ("bool", False)})
 def jump_cut(env, P):
     ts = _words(env)
     n = len(ts)
     lt, K = env.lt, min(1.0, _km(env))
+    if P.enter_only:
+        # 切るのは入りの間に始まる語だけ。入りの終わりの1コマ前に、寄りと横ずれを 1.0・0 へ切りで戻す（滑らかに戻さない）。以後は動かさない
+        li = _enter_len(env, "切り替え")
+        if lt >= li - 1.0 / 30:
+            return {"s": 1.0, "x": 0.0, "y": 0.0}
+        ts = [x for x in ts if x < li - 1.0 / 30]
+        n = len(ts)
     k = max(0, cur_idx(ts, lt))
-    if lt > ts[-1] + 0.5 or n < 2:
+    if not P.enter_only and (lt > ts[-1] + 0.5 or n < 2):
         return {"s": 1.02}
+    if n < 1:
+        return {"s": 1.0, "x": 0.0, "y": 0.0}
     sd = env.seed + env.h("s0") % 100
     S = [1.0, 1.12, 1.05, 1.14, 1.08, 1.13][(k + (sd % 3)) % 6]
     sg = 1 if k % 2 else -1
@@ -342,14 +375,14 @@ def jump_cut(env, P):
     return {"s": 1 + (S - 1) * K, "x": sg * (0.5 + 0.5 * r1) * env.W * 0.04 * K * (1 if k else 0), "y": r2 * env.H * 0.035 * K}
 
 
-@register("cam", "rush_in", {})
+@register("cam", "rush_in", {"drift": ("num", 0.0, 0.05, 0.01)})
 def rush_in(env, P):
     K = min(1.0, _km(env))
     q = clamp(env.lt / 0.34)
     z = env.rr(0.66, 0.76, "z")
     r0 = env.rr(-4, 4, "r")
     if q >= 1:
-        return {"s": 1 + 0.01 * clamp((env.lt - 0.34) / max(0.3, env.dur))}
+        return {"s": 1 + P.drift * clamp((env.lt - 0.34) / max(0.3, env.dur))}
     e = out_back(q, 1.9)
     s = lerp(1 - (1 - z) * K, 1, e)
     return {"s": s, "rot": r0 * (1 - out_cubic(q)) * K, "blur": 9 * K * (1 - out_cubic(q)), "cover": False, "fill": env.bg}
