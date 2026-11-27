@@ -494,9 +494,12 @@ def _draw_overlay(frame, o, outs, tl):
 
 def draw_shadow(o, frame, tl, dur, sprites, dim):
     """W6 の行の字の影（treat の shadow）：字と同じ横伸縮・斜め・窓・丸めで描く（字だけ動いて影が置いていかれない）。
-    色の差し替え・縁取りは影に当てない（影は影の色）。字の差し替え・小片は影には反映しない（元の字の影のまま）"""
+    色の差し替え・縁取りは影に当てない（影は影の色）。字の差し替え（ch）・小片（pieces）・slices・mask・echo の字には影を描かない
+    （元の字の影が残って、差し替えた字・割った字の後ろに別の字が見えるのを防ぐ）。差し替えの無い字は、これまでと同じ影"""
     rt = o.mot
     outs = rt.outs(tl, dur)
+    if any(out.slices or out.mask is not None or out.echo is not None for _ph, _nm, out in outs):
+        return
     windows = [out.window for _ph, _nm, out in outs if out.window is not None]
     ax, ay = o.anchor
     base_angle = o.base_angle
@@ -512,6 +515,8 @@ def draw_shadow(o, frame, tl, dur, sprites, dim):
         if ex is not None:
             sx, sy, skew = ex["sx"], ex["sy"], ex["skew"]
             clipx, clipy = ex["clipx"], ex["clipy"]
+            if ex["ch"] is not None or ex["pieces"] is not None:
+                continue
         gcx, gcy = o.glyph_center(g, scale, dx, dy)
         im = motion_image(sprites, o._treat_shadow_key(g), o._treat_shadow_img(g), sx * scale, sy * scale, skew,
                           base_angle + angle + g["angle"], alpha, clipx, clipy, ct, cr, None, False, (0, 0, 0))
