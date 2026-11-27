@@ -281,8 +281,15 @@ LINE_ITEM_KEYS = {"voice", "tail", "end", "exit", "entrance", "layout", "hold", 
                   "carry", "accent_rows", "row_roles", "row_lengths", "clear_cap", "karaoke_cap", "hidden", "bouten", "karaoke_at",
                   "col_lengths", "hold_amp", "hold_hz", "trans", "trans_sec", "trans_seed", "treat",
                   "row_words", "text_left", "text_top", "row_reveal", "turn", "turn_head", "hold_beat"} | set(_parts.names("item")) | set(_parts.PRINCIPLES)   # 構図の原理の意匠名（<原理>: <意匠>。layout: <原理> の行だけ）／treat：字の加工の意匠の名前の配列（原理/意匠。1カット2つまで。kinetic_treat）／trans・trans_sec・trans_seed：その行の頭の境目に掛ける場面のつなぎの名前（登録表の trans 群）と長さ（秒。省略可）と、向き・本数などの引き直し（整数。省略は 0）／soak：歌っている行の染み込み／hold_amp・hold_hz：hold: breathe の振幅と周期。col_lengths：縦組みの列の字数を直接指定（単一の句が12字を超える行は、組み立て前の段が自動の折りで決まるため break_after では指定できない）
-# text_left・text_top と一緒に書ける入り：字の大きさ・傾き・並び（spread は終わりに字間が開いたまま）を動かさないもの。W6 の入り（意匠の名前）は動かしうるので、確かめるまで書けない
+# text_left・text_top と一緒に書ける旧来の入り：字の大きさ・傾き・並び（spread は終わりに字間が開いたまま）を動かさないもの。旧来の入りは終わりの姿が組んだ位置と同じだと
+# 確かめたものだけ。W6 の入り（登録表の enter の意匠の名前）は別の道：書けるが、入りの最後のコマで各段の頭が戻っているかを書き出しのときに全行で確かめる（kinetic.py _check_head_settle。±1px）
 TEXT_POS_ENTRANCES_OK = ("cut", "karaoke", "slide_l", "slide_r", "dash", "mask", "fall", "float", "shake", "neon", "erase")
+
+
+def _is_w6_enter(name):
+    """W6 の入り（登録表の enter の意匠の名前）か。旧来の入り（cut・karaoke・spread など）は False"""
+    import kinetic_motion as km_   # 遅延 import（hold の検査と同じ）
+    return km_.is_motion("enter", name)
 ACCENT_MODES = ("none", "key_word", "fill", "outline", "glow", "rows")   # rows：accent_rows の段だけ差し色（T35 L1）
 ITEM_ALIASES = {"tail_sec": "tail"}
 VOICE_ITEM_KEYS = {"role", "tail", "palette"}
@@ -800,8 +807,9 @@ def _validate_page(page, n_lines, by_line, direction, theme):
                     raise LookError(f'direction: {where} の行{k} は layout: center（または layout を書かない）の横組みではありません（page.axis が "up" の行は横組みだけ。書いたのは {it.get("layout")}）')
                 if it.get("turn") is not None:
                     raise LookError(f"direction: {where} の行{k} は turn（倒した行）です。倒した塊は上へ送れません。倒した行の前後の境目は group を分けてください")
-                if it.get("entrance") not in (None, "cut"):
-                    raise LookError(f"direction: {where} の行{k} の入りは cut だけです（書いたのは {it.get('entrance')}。送った行は最後の状態を写す）")
+                if it.get("entrance") not in (None, "cut") and not _is_w6_enter(it.get("entrance")):
+                    raise LookError(f"direction: {where} の行{k} の入りは cut か W6 の入り（登録表の enter の意匠の名前）だけです（書いたのは {it.get('entrance')}。"
+                                    f"送った行は入りの終わった最後の状態を写す＝入りをやり直さない。旧来の入りは終わりの姿が組んだ位置と同じだと確かめていないので書けません）")
                 if it.get("scene") is not None:
                     raise LookError(f"direction: {where} の行{k} は scene と一緒に書けません")
                 if k < ln[1] and it.get("exit", "swap") != "swap":
@@ -992,10 +1000,11 @@ def validate_direction(direction, n_lines, vdefaults, theme=None):
                 if item.get("scene") is not None:
                     raise LookError(f"direction: 行{n} の {tk_} は scene と一緒に書けません（scene が置き場を決める）")
                 ent_tp = item.get("entrance", "cut")
-                if ent_tp not in TEXT_POS_ENTRANCES_OK or (ent_tp == "karaoke" and item.get("karaoke_land")):
+                if (ent_tp not in TEXT_POS_ENTRANCES_OK and not _is_w6_enter(ent_tp)) or (ent_tp == "karaoke" and item.get("karaoke_land")):
                     raise LookError(f"direction: 行{n} の {tk_} は入り {ent_tp}{'（karaoke_land 付き）' if ent_tp == 'karaoke' else ''} と一緒に書けません"
-                                    f"（字の大きさ・傾き・並びを動かす入りは、行の頭の x・1段目の y が入りの間そろわない。"
-                                    f"一緒に書ける入り: {', '.join(TEXT_POS_ENTRANCES_OK)}。どちらかを外してください）")
+                                    f"（字の大きさ・傾き・並びを動かす旧来の入りは、行の頭の x・1段目の y が入りの間そろわない。"
+                                    f"一緒に書ける旧来の入り: {', '.join(TEXT_POS_ENTRANCES_OK)}。W6 の入り（登録表の enter の意匠の名前）は書けます。"
+                                    f"W6 の入りは、入りの最後のコマで行の頭が戻るかを書き出しのときに確かめます（±1px）。どちらかを外してください）")
         if (item.get("turn") is None) != (item.get("turn_head") is None):
             raise LookError(f"direction: 行{n} の turn と turn_head は両方そろえて書いてください（turn＝倒す向き、turn_head＝全段の頭の y）")
         if item.get("turn") is not None:
