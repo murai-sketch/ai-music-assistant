@@ -4481,8 +4481,8 @@ class KineticRenderer:
             self.look_notes.append("退場の間の安全域の外（safe_area.exit: record。止めずに記録）：" + "、".join(
                 f"行{e['line']} {e['exit']} {e['frames']}コマ・最大 " + " ".join(f"{k_}へ {v_}px" for k_, v_ in e["max_over"].items()) for e in self.exit_safe_events))
         for j, recs in sorted(self._up_of.items()):
-            # 送った行の写し（page.axis: "up"）：描く区間
-            k_enter_j = self._enter_last_frame(j) if en_spec else None      # S2-K2：歌っている行 j の入りの最後のコマ（歌っている行と同じ境目。時刻を別に持たない）（歌っている行の入りのコマ〜消す時刻）の全フレームで、写しの外接矩形（動かない）を同じ式で検査する
+            # 送った行の写し（page.axis: "up"）：描く区間（歌っている行の入りのコマ〜消す時刻）の全フレームで、写しの外接矩形（動かない）を同じ式で検査する
+            k_enter_j = self._enter_last_frame(j) if en_spec else None      # S2-K2：歌っている行 j の入りの最後のコマ（歌っている行と同じ境目。時刻を別に持たない）
             for rec in recs:
                 oc, cp = rec["cut"], self.plan[rec["p"]]
                 dur_p = cp["end"] - cp["start"]

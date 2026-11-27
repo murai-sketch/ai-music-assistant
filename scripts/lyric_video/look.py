@@ -304,7 +304,7 @@ PAGE_TOP_KEYS = {"right", "gap", "groups", "copy_clear_cap"} | {n for n in _part
 PAGE_GROUP_KEYS = {"lines", "keep", "dims"}      # 必須
 PAGE_GROUP_OPTIONAL_KEYS = {"fade", "shift_sec", "out", "readable", "enter_overlap"} | {n for n in _parts.names("page") if not _parts.info("page", n)["where"]}
 PAGE_UP_GROUP_KEYS = {"sent_px", "gap_ratio", "sung_end", "tail"}     # axis: "up"（横組みの行を上へ送って残す）の group で必須
-PAGE_UP_OPTIONAL_KEYS = {"sent_accent", "enter_overlap"}                                # 任意（既定 true）。false なら送った行を差し色なし（全部の字を本文の色）で組む
+PAGE_UP_OPTIONAL_KEYS = {"sent_accent", "enter_overlap"}                                # 任意。sent_accent（既定 true）：false なら送った行を差し色なし（全部の字を本文の色）で組む。enter_overlap：入りの間の写しとの重なりを止めずに数える歌っている行の番号の配列
 PAGE_X_ONLY_KEYS = {"right", "gap", "back", "fade", "clear", "pull", "enter", "focus", "trace", "soak", "out"}   # axis: "x"（縦組みの右送り）だけの項目。"up" では書けない
 PAGE_AXES = ("x", "up")
 PULL_KEYS = {"at_line", "back", "sec"}            # 引き戻し（T40 S3）：at_line を歌い始めて送られた前の行が、送りきってから gap の back 割だけ左へ戻る
@@ -552,7 +552,7 @@ def _validate_hold_grid(g):
 
 def _validate_safe_area(sa):
     """safe_area：読み字（carry・踏み込み・画面の寄りを当てた後の外接矩形）が全フレームで入る枠（px。画面は 1080×1920）。
-    {"left", "right"（左右の余白）, "top", "bottom"（枠の上端・下端の y）, "corner": {"y_from", "x_max"}（任意。y が y_from より下では x が x_max まで）, "enter"（任意。入りの間だけ左右・右下の角を画面の内側まで広げる。{"sides", "offscreen"}）}。
+    {"left", "right"（左右の余白）, "top", "bottom"（枠の上端・下端の y）, "corner": {"y_from", "x_max"}（任意。y が y_from より下では x が x_max まで）, "enter"（任意。入りの間だけ左右・右下の角を画面の内側まで広げる。{"sides", "offscreen"}）, "exit"（任意。"record" だけ。退場の間は枠で止めず、はみ出しを記録する）}。
     値は暫定でコードに持たない（direction に書く）"""
     if not isinstance(sa, dict) or not {"left", "right", "top", "bottom"} <= set(sa) or set(sa) - SAFE_AREA_KEYS:
         raise LookError("direction: safe_area は {\"left\", \"right\", \"top\", \"bottom\"（必須）, \"corner\": {\"y_from\", \"x_max\"}（任意）, \"enter\": {\"sides\", \"offscreen\"}（任意）, \"exit\": \"record\"（任意）} の形で書いてください")
