@@ -1300,12 +1300,13 @@ def _lean_foot(geo, out, A, idx, head_right):
         head = set()
         static = False
         if head_right:
-            for i in js:
-                if geo.u[i].isspace():
-                    break
-                head.add(i)
-            hd = geo.head_of(L)
-            static = bool(head) and geo.cy[hd] + geo.h[hd] / 2 > base + _HEAD_DESCENT_MAX
+            hd = geo.head_of(L)          # 段の頭の字（読む順で最初の空白でない字）。頭の語＝そこから最初の空白まで
+            if hd is not None:
+                for i in js[js.index(hd):]:
+                    if geo.u[i].isspace():
+                        break
+                    head.add(i)
+                static = geo.cy[hd] + geo.h[hd] / 2 > base + _HEAD_DESCENT_MAX
         for i in js:
             if geo.u[i].isspace():
                 continue
