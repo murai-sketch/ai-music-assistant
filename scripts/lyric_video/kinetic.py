@@ -2483,17 +2483,139 @@ class _Cut:
             alpha *= max(self.karaoke_parts(g, tl))
         return alpha
 
-    def glyph_box(self, g, tl, dur):
-        """1字の外接矩形（アンカーを足した画面の座標。カメラの前）と不透明度。回転は外接の幅・高さに直す。描かない字は None"""
+    def glyph_box(self, g, tl, dur, with_motion=False):
+        """1字の外接矩形（アンカーを足した画面の座標。カメラの前）と不透明度。回転は外接の幅・高さに直す。描かない字は None。
+        with_motion＝True は、検査（安全域・写しとの重なり）だけが使う：W6 の横伸縮（sx・sy）・斜め（skew。0.5度に丸めて描くのと同じ）・小片（pieces の散り）を箱に入れ、
+        窓（window。行の座標の範囲）で切られる分は除く。値は描く側と同じ Runtime.extras から取る（式を写さない）。描く位置に使う呼び出し（rule_in_box・_entry_rect）は False のまま"""
         dx, dy, scale, angle, alpha, _ct, _cr = self.glyph_state(g, tl, dur)
         if alpha <= 0.02:
             return None
         cx, cy = self.glyph_center(g, scale, dx, dy)
         w, h = g["img"].width * scale, g["img"].height * scale
         tr = math.radians(self.base_angle + angle + g["angle"])
+        if with_motion and self.mot is not None:
+            gi = self._glyph_index(g)
+            outs = self.mot.outs(tl, dur)
+            ex = self.mot.extras(gi, outs)
+            if ex is not None:
+                pb = self._piece_box(g, ex, cx, cy, scale, tr, alpha) if ex["pieces"] is not None else None
+                if pb is not False and pb is not None:
+                    box = pb
+                else:
+                    w, h = w * abs(ex["sx"]), h * abs(ex["sy"])
+                    if ex["skew"]:
+                        w += abs(math.tan(math.radians(round(ex["skew"] / 0.5) * 0.5))) * h      # 斜めの分の幅（支点は字の画像の中心。motion_image と同じ）
+                    box = None
+                if pb is False:
+                    return None
+            else:
+                box = None
+            if box is None:
+                bw = abs(w * math.cos(tr)) + abs(h * math.sin(tr))
+                bh = abs(w * math.sin(tr)) + abs(h * math.cos(tr))
+                box = (cx - bw / 2, cy - bh / 2, cx + bw / 2, cy + bh / 2)
+            ax, ay = self.anchor
+            for _ph, _nm, out in outs:
+                if out.window is not None:
+                    axis, lo, hi = out.window
+                    if axis == "x":
+                        box = (max(box[0], ax + lo), box[1], min(box[2], ax + hi), box[3])
+                    else:
+                        box = (box[0], max(box[1], ay + lo), box[2], min(box[3], ay + hi))
+                    if box[2] <= box[0] or box[3] <= box[1]:
+                        return None
+            return box
         bw = abs(w * math.cos(tr)) + abs(h * math.sin(tr))
         bh = abs(w * math.sin(tr)) + abs(h * math.cos(tr))
         return cx - bw / 2, cy - bh / 2, cx + bw / 2, cy + bh / 2
+
+    def _glyph_index(self, g):
+        """字 g の glyphs の中の番号（描く側の rt.extras の gi と同じ）"""
+        m = getattr(self, "_gi_map", None)
+        if m is None:
+            m = self._gi_map = {id(x): i for i, x in enumerate(self.glyphs)}
+        return m[id(g)]
+
+    def _piece_box(self, g, ex, gcx, gcy, scale, tr, alpha):
+        """小片に割った字の外接（描く側 _piece_items と同じ位置の式）。None＝全部の小片が「そのまま」（字を丸ごと描く＝丸ごとの箱を使う）、False＝描く小片が無い"""
+        nx, ny, fn = ex["pieces"]
+        w, h = g["img"].size
+        rad = math.radians(self.base_angle)
+        ca, sa = math.cos(rad), math.sin(rad)
+        sx, sy = ex["sx"], ex["sy"]
+        xs0 = ys0 = float("inf")
+        xs1 = ys1 = float("-inf")
+        all_id = True
+        for pj in range(ny):
+            for pi in range(nx):
+                r = fn((pi + 0.5) / nx - 0.5, (pj + 0.5) / ny - 0.5, pi, pj)
+                if r is None:
+                    all_id = False
+                    continue
+                if r == "id":
+                    dx = dy = rot = 0.0
+                    psx = psy = pa = 1.0
+                else:
+                    all_id = False
+                    dx, dy, rot, psx, psy, pa = r
+                x0, x1 = int(round(pi * w / nx)), int(round((pi + 1) * w / nx))
+                y0, y1 = int(round(pj * h / ny)), int(round((pj + 1) * h / ny))
+                if x1 <= x0 or y1 <= y0 or alpha * pa <= 0.02:
+                    continue
+                lx, ly = (x0 + x1) / 2 - w / 2, (y0 + y1) / 2 - h / 2
+                px_ = gcx + (lx * scale * sx) * ca - (ly * scale * sy) * sa + dx * ca - dy * sa
+                py_ = gcy + (lx * scale * sx) * sa + (ly * scale * sy) * ca + dx * sa + dy * ca
+                pw, ph_ = (x1 - x0) * scale * sx * psx, (y1 - y0) * scale * sy * psy
+                t_ = tr - math.radians(rot)
+                bw = abs(pw * math.cos(t_)) + abs(ph_ * math.sin(t_))
+                bh = abs(pw * math.sin(t_)) + abs(ph_ * math.cos(t_))
+                xs0, ys0 = min(xs0, px_ - bw / 2), min(ys0, py_ - bh / 2)
+                xs1, ys1 = max(xs1, px_ + bw / 2), max(ys1, py_ + bh / 2)
+        if all_id:
+            return None
+        if xs1 < xs0:
+            return False
+        return xs0, ys0, xs1, ys1
+
+    def overlay_boxes(self, tl, dur):
+        """入りの線・長方形・円・多角形・カーソル（W6 の Out.post・cursor。_draw_overlay が描くもの）の外接（画面の座標。カメラの前）。検査だけが使う。見えない（不透明度 0.01 以下・カーソルの消えている間）ものは入れない"""
+        if self.mot is None:
+            return []
+        ax, ay = self.anchor
+        rad = math.radians(self.base_angle)
+        ca, sa = math.cos(rad), math.sin(rad)
+        prims = []
+        for _ph, _nm, out in self.mot.outs(tl, dur):
+            prims += out.post
+            if out.cursor is not None:
+                x, y0, y1, col = out.cursor
+                prims.append(("rect", x, y0, max(2.0, self.size * 0.05), y1 - y0, col, 1.0 if (int(tl * FPS) // 8) % 2 == 0 else 0.0))
+        res = []
+
+        def S(x, y):
+            return ax + x * ca - y * sa, ay + x * sa + y * ca
+
+        for pr in prims:
+            k = pr[0]
+            pad = 0.0
+            if k == "line":
+                pts, a, pad = [S(x, y) for x, y in pr[1]], pr[4], pr[3] / 2.0
+            elif k == "poly":
+                pts, a = [S(x, y) for x, y in pr[1]], pr[3]
+            elif k == "rect":
+                _, x, y, w_, h_, _col, a = pr
+                pts = [S(x, y), S(x + w_, y), S(x + w_, y + h_), S(x, y + h_)]
+            elif k in ("circle", "ring"):
+                _, x, y, r_ = pr[:4]
+                a = pr[-1]
+                pad = r_ + (pr[5] / 2.0 if k == "ring" else 0.0)
+                pts = [S(x, y)]
+            else:
+                continue
+            if a <= 0.01 or not pts:
+                continue
+            res.append((min(p[0] for p in pts) - pad, min(p[1] for p in pts) - pad, max(p[0] for p in pts) + pad, max(p[1] for p in pts) + pad))
+        return res
 
     def lit_count(self, tl):
         """点灯済みの字数と全字数（静止画のラベル用）"""
@@ -3839,6 +3961,7 @@ class KineticRenderer:
             self._setup_page()
             self._setup_soak()
             self._check_safe_area()
+            self._check_up_overlap()
             self._check_rule_in()
         self.counter = None
         self.counter_skipped = 0
@@ -3953,12 +4076,13 @@ class KineticRenderer:
                     continue
                 tc = self._cut_time(j, t)
                 dur = c["end"] - c["start"]
-                boxes = [b_ for b_ in (o.glyph_box(g, tc - c["start"], dur) for g in o.glyphs) if b_ is not None]
+                boxes = [b_ for b_ in (o.glyph_box(g, tc - c["start"], dur, with_motion=True) for g in o.glyphs) if b_ is not None]
                 if not boxes:
                     continue
                 seen += 1
                 if seen <= 2:
                     continue          # 入りの最初の2フレーム
+                boxes += o.overlay_boxes(tc - c["start"], dur)      # W6 の入りの線・形・カーソル（G5a）
                 _bg, g_zoom, sx, sy = self.camera_at(t)
                 z = self._screen_zoom(g_zoom, sx, sy)
                 x0 = W / 2 + z * (min(b_[0] for b_ in boxes) - W / 2) + sx
@@ -3974,9 +4098,10 @@ class KineticRenderer:
             for rec in recs:
                 oc, cp = rec["cut"], self.plan[rec["p"]]
                 dur_p = cp["end"] - cp["start"]
-                boxes = [b_ for b_ in (oc.glyph_box(g, self._last_state_t(rec["p"]) - cp["start"], dur_p) for g in oc.glyphs) if b_ is not None]
+                boxes = [b_ for b_ in (oc.glyph_box(g, self._last_state_t(rec["p"]) - cp["start"], dur_p, with_motion=True) for g in oc.glyphs) if b_ is not None]
                 if not boxes:
                     continue
+                boxes += oc.overlay_boxes(self._last_state_t(rec["p"]) - cp["start"], dur_p)
                 k0 = int(math.ceil(self.handoff[j] * FPS - 1e-9))
                 k1 = int(math.ceil(rec["until"] * FPS - 1e-9)) - 1
                 if self._scan_range is not None:
@@ -3994,6 +4119,40 @@ class KineticRenderer:
                     if over:
                         raise LookError(f"行{self.plan[rec['p']]['index']}の送った行（歌っているのは行{self.plan[j]['index']}・{t:.2f}秒）：安全域（safe_area）からはみ出します（{'、'.join(over)}）。"
                                         f"黙って縮めず止めました。この境目で group を分けて（送らずに）ください")
+
+    def _check_up_overlap(self):
+        """検査（止める）：上へ送った行の写し（page.axis: "up"）の下端が、歌っている行の字の上端に重ならないこと。最後の状態の1時刻ではなく、写しを描く区間
+        （歌っている行の入りのコマ〜消す時刻）の全フレームで見る。歌っている行の箱は保持・横伸縮・斜め・小片・線を含む（G5a）。写しは動かない（G3）"""
+        from look import LookError
+
+        if not self._up_of:
+            return
+        for j, recs in sorted(self._up_of.items()):
+            cj, oj = self.plan[j], self.cuts[j]
+            dur_j = cj["end"] - cj["start"]
+            for rec in recs:
+                oc, cp = rec["cut"], self.plan[rec["p"]]
+                dur_p = cp["end"] - cp["start"]
+                bc = [b_ for b_ in (oc.glyph_box(g, self._last_state_t(rec["p"]) - cp["start"], dur_p, with_motion=True) for g in oc.glyphs) if b_ is not None]
+                if not bc:
+                    continue
+                bottom = max(b_[3] for b_ in bc)
+                k0 = int(math.ceil(self.handoff[j] * FPS - 1e-9))
+                k1 = int(math.ceil(rec["until"] * FPS - 1e-9)) - 1
+                if self._scan_range is not None:
+                    a, b = self._scan_range
+                    k0, k1 = max(k0, int(math.floor(a * FPS)) - 1), min(k1, int(math.ceil(b * FPS)) + 1)
+                for k in range(k0, k1 + 1):
+                    t = k / FPS
+                    tl = self._cut_time(j, t) - cj["start"]
+                    bj = [b_ for b_ in (oj.glyph_box(g, tl, dur_j, with_motion=True) for g in oj.glyphs) if b_ is not None]
+                    if not bj:
+                        continue
+                    bj += oj.overlay_boxes(tl, dur_j)
+                    top = min(b_[1] for b_ in bj)
+                    if bottom > top + 1e-6:
+                        raise LookError(f"行{cj['index']}・{t:.2f}秒：送った行（行{cp['index']}）の写しの下端 {bottom:.1f}px が、歌っている行の上端 {top:.1f}px に重なります"
+                                        f"（入り・保持の動きの分を含めて見ています。gap_ratio を上げるか、この境目で group を分けてください）")
 
     def _check_rule_in(self):
         """検査（止める）：rule_in の線（字の外接矩形の下端 + RULE_GAP から RULE_PX）が safe_area の下端に収まること。余白が足りない行には付けられない"""
