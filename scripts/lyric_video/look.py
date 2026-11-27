@@ -300,7 +300,7 @@ CARRY_KEYS = {"px_s", "dir"}
 STACK_KEYS = {"lines", "dim", "clear_at_line"}   # stack（前の列を残して薄くする）
 STACK_OPTIONAL_KEYS = {"right", "gap"}           # right：最初の行の右端の x（px。指定すると列を右端そろえで左へ並べる）、gap：行と行の間（px。right のときだけ）
 STACK_END = "end"                                # clear_at_line の値：曲の終わりまで残す（最後の字幕に出す行を含む stack だけ）
-PAGE_TOP_KEYS = {"right", "gap", "groups"} | {n for n in _parts.names("page") if _parts.info("page", n)["where"] == "page"}       # page（送り。次の行の開始で、前の行を右へ1行分送る）
+PAGE_TOP_KEYS = {"right", "gap", "groups", "copy_clear_cap"} | {n for n in _parts.names("page") if _parts.info("page", n)["where"] == "page"}       # page（送り。次の行の開始で、前の行を右へ1行分送る）
 PAGE_GROUP_KEYS = {"lines", "keep", "dims"}      # 必須
 PAGE_GROUP_OPTIONAL_KEYS = {"fade", "shift_sec", "out", "readable", "enter_overlap"} | {n for n in _parts.names("page") if not _parts.info("page", n)["where"]}
 PAGE_UP_GROUP_KEYS = {"sent_px", "gap_ratio", "sung_end", "tail"}     # axis: "up"（横組みの行を上へ送って残す）の group で必須
@@ -527,6 +527,7 @@ def parse_line_keys(keys, n_lines):
     return out
 
 
+PAGE_UP_POINT_KINDS = ("tsubu",)      # 上へ送る page（axis: "up"）と一緒に使える点の層の種類（S2-D0a）
 SAFE_AREA_KEYS = {"left", "right", "top", "bottom", "corner", "enter"}
 
 
@@ -663,7 +664,8 @@ def _validate_page(page, n_lines, by_line, direction, theme):
     enter {"delay", "sec"}（歌っている行の不透明度の立ち上がり。合わせて 0.3 秒以内）／
     focus {"r_max"}（送られた行を薄れの進みに合わせてぼかす。字の大きさの割合）／trace {"amp"}（インクが 0 になる group で、字の形の紙のくぼみ＝明暗の差 amp/255 が薄れの進みに合わせて現れる）。
     back [{"from_group", "at_line", "blur", "opacity", "until_line", "sec"}]（裏写り C2：group の紙面を左右反転・ぼけ・ごく薄く、背景のすぐ上に。T39 回3）。
-    stack・点の層・カウンター・網点とは一緒に使わない（点の層・カウンターの空けは送られた行の動いた位置を知らない）。値の意味は動き §2・§9"""
+    stack・カウンター・網点とは一緒に使わない。点の層は、axis が "up"（写しは動かない＝空けを箱1つで守れる）で全部 tsubu のときだけ一緒に使える
+    （右へ送る page は送られた行が動くので、点の層の空けが動いた位置を知らない。tate_line・shape は検査していないので止めたまま）。値の意味は動き §2・§9"""
     if theme is None:
         raise LookError("direction: page はテーマを使う曲でだけ使えます（送られた行の比をテーマの配色から検査する）")
     axis = page.get("axis", "x") if isinstance(page, dict) else "x"
@@ -671,6 +673,11 @@ def _validate_page(page, n_lines, by_line, direction, theme):
         raise LookError(f"direction: page.axis は {', '.join(PAGE_AXES)} のどちらかで書いてください（x＝縦組みの右送り／up＝横組みの行を上へ送って残す）")
     if not isinstance(page, dict) or set(page) - PAGE_TOP_KEYS or "groups" not in page or (axis == "x" and "right" not in page):
         raise LookError('direction: page は {"right": x, "gap": px（任意）, "groups": [...]}（axis: "up" は {"axis": "up", "groups": [...]}）の形で書いてください')
+    ccc = page.get("copy_clear_cap") if isinstance(page, dict) else None
+    if isinstance(page, dict) and "copy_clear_cap" in page:
+        # 送った行の写しが点の層の空けに掛かるときの被覆の上限（写しの色は曲ごとに変わるので定数にしない）。上限は min(送った行の clear_cap, これ)
+        if axis != "up" or isinstance(ccc, bool) or not isinstance(ccc, (int, float)) or not 0.05 <= ccc <= 0.25:
+            raise LookError('direction: page.copy_clear_cap は page.axis が "up" のときだけ、0.05〜0.25 の数値で書いてください（送った行の写しの周りの点の被覆の上限）')
     if axis == "up":
         bad_top = sorted(k for k in ("right", "gap", "back") if k in page)
         if bad_top:
@@ -684,8 +691,14 @@ def _validate_page(page, n_lines, by_line, direction, theme):
     if not isinstance(groups, list) or not groups:
         raise LookError("direction: page.groups は空でない配列で書いてください")
     for other in ("points", "counter", "halftone"):
-        if direction.get(other) is not None:
-            raise LookError(f"direction: page は {other} と一緒に使えません（{other} の空けが、送られた行の動いた位置を知らない）")
+        v_ = direction.get(other)
+        if v_ is None:
+            continue
+        if other == "points" and axis == "up" and isinstance(v_, list) and v_ and all(isinstance(p_, dict) and p_.get("kind") in PAGE_UP_POINT_KINDS for p_ in v_):
+            continue          # S2-D0a：上へ送る page の写しは動かない。空けに写しの箱を足す（kinetic._setup_points）。tsubu だけ
+        if other == "points" and axis == "up" and isinstance(v_, list) and v_:
+            raise LookError(f"direction: page（axis: \"up\"）と一緒に使える点の層は {'・'.join(PAGE_UP_POINT_KINDS)} だけです（points の kind。tate_line・shape は送った行の写しの空けを検査していない）")
+        raise LookError(f"direction: page は {other} と一緒に使えません（{other} の空けが、送られた行の動いた位置を知らない）")
     if any(it.get("counter") is not None for it in by_line.values()):
         raise LookError("direction: page は行の counter と一緒に使えません")
     hid = hidden_lines(by_line)

@@ -4805,7 +4805,7 @@ class KineticRenderer:
                     raise LookError(f"{where}：送った行の写しの下端 {max(b_[3] for b_ in bc):.1f}px が、歌っている行の上端 {min(b_[1] for b_ in bj):.1f}px に重なります"
                                     f"（gap_ratio を上げるか、この境目で group を分けてください）")
                 self._up_of.setdefault(j, []).append({"p": pp, "cut": oc, "until": until, "dim": dim, "line": k, "text_top": top_c, "gap": gap, "end": ends[k - 1],
-                                                 "enter_overlap": k in (g.get("enter_overlap") or ())})
+                                                 "enter_overlap": k in (g.get("enter_overlap") or ()), "sent_accent": sent_accent})
 
     # --- 裏写り（C2。T39 回3）：切れ目で、前の紙の字が左右反転・ぼけ・ごく薄く、背景のすぐ上（点の層・読み字より下）に透ける ---
 
@@ -5504,6 +5504,21 @@ class KineticRenderer:
 
     # --- 点の層（direction の points。読み字の下に敷く） ---
 
+    def _up_copy_box(self, j, rec):
+        """送った行の写し（self._up_of[j] の rec）の箱（画面の座標。カメラの前）：最後の状態の glyph_box（with_motion）＋overlay_boxes の外接を、
+        歌っている行 j の寄り（impact_zoom。_compute_cut_rects が行の箱に当てるのと同じ式）で画面の中心から拡大。字が無ければ None（S2-D0a。点の層の空けに足す）"""
+        W, H = VIDEO_SIZE
+        oc, cp = rec["cut"], self.plan[rec["p"]]
+        dur_p = cp["end"] - cp["start"]
+        t_ = self._last_state_t(rec["p"]) - cp["start"]
+        boxes = [b_ for b_ in (oc.glyph_box(g, t_, dur_p, with_motion=True) for g in oc.glyphs) if b_ is not None]
+        if not boxes:
+            return None
+        boxes += oc.overlay_boxes(t_, dur_p)
+        z = 1.0 + self.impact_zoom.get(self.plan[j]["index"], 0.0)
+        x0, y0, x1, y1 = min(b_[0] for b_ in boxes), min(b_[1] for b_ in boxes), max(b_[2] for b_ in boxes), max(b_[3] for b_ in boxes)
+        return (W / 2 + (x0 - W / 2) * z, H / 2 + (y0 - H / 2) * z, W / 2 + (x1 - W / 2) * z, H / 2 + (y1 - H / 2) * z)
+
     def _setup_points(self, look, beats):
         """direction の points から PointLayer を作る。区間は resolve_span（表示の終わり込み）、字は実行時にプランの行から取る
         （direction・コードに歌詞を書かない）。読み字の周りの空けは _compute_cut_rects の外接矩形から"""
@@ -5560,6 +5575,19 @@ class KineticRenderer:
                 sh_ = sp.get("shape") or {}
                 if sh_.get("glyph") and sh_.get("around") == self.plan[j]["index"]:
                     rects[-1]["glyph_px"] = self._glyph_pixels(j)     # 字の形に集まる粒の行き先（読み字の画素）
+            # S2-D0a：上へ送る page の写し（動かない）の箱を空けに足す。区間（t0−1.0〜t1+1.0）に掛からない写しは足さない。_up_of が空（page の無い曲・axis: "x"）なら何も足さない
+            for j_, recs_ in sorted(self._up_of.items()):
+                for rec_ in recs_:
+                    ts_, te_ = self.handoff[j_], rec_["until"]
+                    if ts_ > t1 + 1.0 or te_ < t0 - 1.0:
+                        continue
+                    box_ = self._up_copy_box(j_, rec_)
+                    if box_ is None:
+                        continue
+                    rects.append({"ts": ts_, "te": te_, "line": self.plan[rec_["p"]]["index"], "box": box_, "h": float(rec_["cut"].size),
+                                  "cap": min(float(self.plan[rec_["p"]].get("clear_cap", kinetic_points.CLEAR_OPACITY)),
+                                             float((self._dir.get("page") or {}).get("copy_clear_cap", kinetic_points.CLEAR_OPACITY))),
+                                  "copy": True, "p_pos": rec_["p"], "j_pos": j_})
             anchor = None
             if rows and rows[0] in self._cut_rects:
                 b = self._cut_rects[rows[0]]
@@ -5626,6 +5654,7 @@ class KineticRenderer:
                 if ratio < 4.5:
                     raise LookError(f"points[{L.index}]：行{c['index']} の読み字の比（{worst_name}）が、空けの範囲に点（被覆の上限 {cap}）を重ねた最悪の背景で "
                                     f"{ratio:.2f} になり、4.5 を割ります（clear_cap を下げる・点の色を暗くする・色を見直す）")
+            self._check_points_copies(L)
             if L.nominal_max() > P.MAX_CHARS:
                 raise LookError(f"points[{L.index}]：1フレームの字数が {L.nominal_max()} で、上限 {P.MAX_CHARS} を超えます（自動で減らさない）")
             w0, w1 = L.t0, L.t1
@@ -5644,6 +5673,48 @@ class KineticRenderer:
                 if tot > P.MAX_CHARS:
                     raise LookError(f"{k / FPS:.2f}秒：点の層の字数の合計が {tot} で、上限 {P.MAX_CHARS} を超えます（同じ時刻に出る点の層を足した数。自動で減らさない）")
         self._scan_points()
+
+    def _check_points_copies(self, L):
+        """S2-D0a：点の層の空けに足した、上へ送る page の写し（rect の "copy"）の検査（止める）。①写しの大きさが点の最大の字の 1.5 倍以上
+        （60px の下限は記録だけ。mv-type の答え待ち）②写しの字の色（本文色・差し色）に、点を cap で重ねた地を、送った行の地・歌っている行の地の両方で比 4.5 以上"""
+        import look as look_mod
+        from look import LookError
+
+        P = kinetic_points
+        copies = [r for r in L.rects if r.get("copy")]
+        if not copies:
+            return
+        seen, worst, small = set(), None, []
+        for r in copies:
+            p_, j_ = r["p_pos"], r["j_pos"]
+            rec = next(x for x in self._up_of[j_] if x["p"] == p_)
+            cp, cj = self.plan[p_], self.plan[j_]
+            sent_px = rec["cut"].size
+            if sent_px < P.READ_RATIO * L.size_max - 1e-9:
+                raise LookError(f"points[{L.index}]：行{cp['index']}の送った行の写し（歌っているのは行{cj['index']}）が {sent_px}px で、点の層の最大の字（{L.size_max}px）の "
+                                f"{P.READ_RATIO} 倍（{P.READ_RATIO * L.size_max:.0f}px）に足りません。点を小さくするか、sent_px を大きくしてください")
+            if sent_px < P.READ_MIN_PX and cp["index"] not in small:
+                small.append(cp["index"])
+            if (L.index, p_) in seen:
+                continue
+            seen.add((L.index, p_))
+            pal_p, pal_j = self.theme["palettes"][cp["bg"]], self.theme["palettes"][cj["bg"]]
+            fgs = [("本文色", pal_p["text"])]
+            if rec["sent_accent"] and cp.get("accent_mode", "none") != "none" and pal_p.get("accent"):
+                fgs.append(("差し色", pal_p["accent"]))
+            for gname, gpal in (("送った行の地", pal_p), ("歌っている行の地", pal_j)):
+                base = look_mod.over(gpal[self.theme.get("points_color", "text")], gpal["bg"], r["cap"])
+                for nm_, fg_ in fgs:
+                    ratio = look_mod.worst_contrast(fg_, base, rec["dim"])
+                    key = (L.index, "写し", cp["index"])
+                    self._points_contrast[key] = min(self._points_contrast.get(key, 99.0), ratio)
+                    if worst is None or ratio < worst[0]:
+                        worst = (ratio, cp["index"])
+                    if ratio < 4.5:
+                        raise LookError(f"points[{L.index}]：行{cp['index']}の送った行の写し（歌っているのは行{cj['index']}）の{nm_}の比が、{gname}に点（被覆の上限 {r['cap']}）を重ねた最悪の背景で "
+                                        f"{ratio:.2f} になり、4.5 を割ります（clear_cap を下げる・dims を上げる・sent_accent を false にする）")
+        self.look_notes.append(f"points[{L.index}]：送った行の写し {len(seen)}件を空けに足した（比の最小 {worst[0]:.2f}＝行{worst[1]}）。"
+                               f"写しの大きさが {P.READ_MIN_PX}px 未満の行（記録だけ・止めない）：" + ("、".join(f"行{n}" for n in small) if small else "なし"))
 
     def _scan_points(self):
         """全フレーム（30fps）の走査（止める）：読み字の空けの範囲（広げた矩形の中）の点の被覆（重なりを含めた画素）が 0.25＋1/255 を超えない／
