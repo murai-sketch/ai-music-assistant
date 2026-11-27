@@ -528,7 +528,7 @@ def parse_line_keys(keys, n_lines):
 
 
 PAGE_UP_POINT_KINDS = ("tsubu",)      # 上へ送る page（axis: "up"）と一緒に使える点の層の種類（S2-D0a）
-SAFE_AREA_KEYS = {"left", "right", "top", "bottom", "corner", "enter"}
+SAFE_AREA_KEYS = {"left", "right", "top", "bottom", "corner", "enter", "exit"}
 
 
 def hold_grid_for(grid, beat):
@@ -555,7 +555,7 @@ def _validate_safe_area(sa):
     {"left", "right"（左右の余白）, "top", "bottom"（枠の上端・下端の y）, "corner": {"y_from", "x_max"}（任意。y が y_from より下では x が x_max まで）, "enter"（任意。入りの間だけ左右・右下の角を画面の内側まで広げる。{"sides", "offscreen"}）}。
     値は暫定でコードに持たない（direction に書く）"""
     if not isinstance(sa, dict) or not {"left", "right", "top", "bottom"} <= set(sa) or set(sa) - SAFE_AREA_KEYS:
-        raise LookError("direction: safe_area は {\"left\", \"right\", \"top\", \"bottom\"（必須）, \"corner\": {\"y_from\", \"x_max\"}（任意）, \"enter\": {\"sides\", \"offscreen\"}（任意）} の形で書いてください")
+        raise LookError("direction: safe_area は {\"left\", \"right\", \"top\", \"bottom\"（必須）, \"corner\": {\"y_from\", \"x_max\"}（任意）, \"enter\": {\"sides\", \"offscreen\"}（任意）, \"exit\": \"record\"（任意）} の形で書いてください")
     for k in ("left", "right", "top", "bottom"):
         if isinstance(sa[k], bool) or not isinstance(sa[k], (int, float)) or not math.isfinite(sa[k]) or sa[k] < 0:
             raise LookError(f"direction: safe_area.{k} は 0 以上の有限の数値で書いてください（NaN・inf は不可）")
@@ -571,6 +571,8 @@ def _validate_safe_area(sa):
         off = en["offscreen"]
         if not isinstance(off, list) or len(set(map(str, off))) != len(off) or any(not isinstance(n_, str) or not _is_w6_enter(n_) for n_ in off):
             raise LookError("direction: safe_area.enter.offscreen は、入りの間に画面の外へ出てよい W6 の入り（登録表の enter の意匠の名前）の重ならない配列で書いてください")
+    if "exit" in sa and sa["exit"] != "record":
+        raise LookError('direction: safe_area.exit は "record"（退場の間は枠で止めず、はみ出しを記録する）だけです')
     c = sa.get("corner")
     if c is not None:
         if not isinstance(c, dict) or set(c) != {"y_from", "x_max"} or any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) for v in c.values()):
@@ -1206,6 +1208,11 @@ def validate_direction(direction, n_lines, vdefaults, theme=None):
         if theme is None:
             raise LookError("direction: safe_area はテーマを使う曲でだけ使えます（検査はテーマの経路の描画器で行う）")
         _validate_safe_area(direction["safe_area"])
+        if isinstance(direction["safe_area"], dict) and "exit" in direction["safe_area"]:
+            # S2-D0b：退場の間の記録は、残した列（stack）・右へ送る page（axis: "x"）では、ほかの読み字の箱を数えられない
+            pg_ = direction.get("page")
+            if direction.get("stack") is not None or (isinstance(pg_, dict) and pg_.get("axis", "x") == "x"):
+                raise LookError('direction: safe_area.exit は stack・page（axis: "x"）と一緒に書けません（退場する字が重なる相手の箱を数えられない）')
     if direction.get("stack") is not None:
         _validate_stack(direction["stack"], n_lines, by_line, theme)
     if direction.get("page") is not None:

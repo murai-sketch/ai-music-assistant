@@ -37,6 +37,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import shutil
 from datetime import datetime
 from pathlib import Path
@@ -321,6 +322,20 @@ def _safe_area_over(sa, x0, y0, x1, y1):
     if corner and y1 > corner["y_from"] + 1e-6 and x1 > corner["x_max"] + 1e-6:
         over.append(f"右下の角へ（y＞{corner['y_from']} では x≦{corner['x_max']}。右へ {x1 - corner['x_max']:.1f}px、下端 {y1:.1f}px＝角の上端から {y1 - corner['y_from']:.1f}px）")
     return over
+
+
+def _over_px(over):
+    """_safe_area_over の文の断片から、はみ出しの量（px）を辺ごとに取り出す。{左・右・上・下・右下の角: px}（S2-D0b の記録）"""
+    out = {}
+    for s_ in over:
+        m = re.match(r"(左|右|上|下)へ ([0-9.]+)px", s_)
+        if m:
+            out[m.group(1)] = float(m.group(2))
+        elif s_.startswith("右下の角"):
+            m = re.search(r"右へ ([0-9.]+)px", s_)
+            if m:
+                out["右下の角"] = float(m.group(1))
+    return out
 
 
 def turned_rect(anchor, bounds, base_angle):
@@ -4343,17 +4358,52 @@ class KineticRenderer:
         e["left"] = e["right"] = wide
         return e
 
+    def _exit_pairs(self, j, k):
+        """S2-D0b 門②：コマ k に、行 j の退場する字の箱（字ごと。glyph_box with_motion）がほかの読み字の箱に重なる組 {(字の番号, (種類, 行番号)): …}。
+        ほかの読み字＝_active のほかの行（scene は除く）と、行 j の上へ送る写し（handoff ≦ t ＜ 消す時刻）。箱はカメラの前の座標（どれも同じ）"""
+        t = k / FPS
+        c, o = self.plan[j], self.cuts[j]
+        dur = c["end"] - c["start"]
+        tl = self._cut_time(j, t) - c["start"]
+        others = []
+        for i in self._active(t):
+            if i == j or self.plan[i].get("scene") or not self.cuts[i].glyphs:
+                continue
+            ci, oi = self.plan[i], self.cuts[i]
+            tli, di = self._cut_time(i, t) - ci["start"], ci["end"] - ci["start"]
+            bs = [b_ for b_ in (oi.glyph_box(g, tli, di, with_motion=True) for g in oi.glyphs) if b_ is not None]
+            bs += oi.overlay_boxes(tli, di)
+            if bs:
+                others.append((("行", ci["index"]), (min(b_[0] for b_ in bs), min(b_[1] for b_ in bs), max(b_[2] for b_ in bs), max(b_[3] for b_ in bs))))
+        for rec in self._up_of.get(j, ()):
+            if self.handoff[j] - 1e-9 <= t < rec["until"]:
+                bx = self._up_copy_box(j, rec, zoom=False)
+                if bx is not None:
+                    others.append((("写し・行", self.plan[rec["p"]]["index"]), bx))
+        out = {}
+        for gi, g in enumerate(o.glyphs):
+            b = o.glyph_box(g, tl, dur, with_motion=True)
+            if b is None:
+                continue
+            for key, ob in others:
+                if b[0] < ob[2] - 1e-6 and ob[0] < b[2] - 1e-6 and b[1] < ob[3] - 1e-6 and ob[1] < b[3] - 1e-6:
+                    out[(gi, key)] = 1
+        return out
+
     def _check_safe_area(self):
         """検査（止める）：direction の safe_area（暫定の枠。値は direction に書く）に、全フレーム（30fps）で、読み字の外接矩形（carry の移動・
         踏み込みの沈み・字ごとの入りの動き・画面の寄り（カメラ）を当てた後の位置）が入ること。入りの最初の2フレーム（字が見え始めてから2枚）は除く。
         描かずに、字の矩形（_Cut.glyph_box。draw と同じ置き方）の計算で行う。描くフレームだけ（scan_range）。T35 U8-c"""
         from look import LookError
 
+        self.exit_safe_events = []      # S2-D0b：safe_area.exit: "record" の行の、退場の間の安全域の外（止めずに記録）。[{line, exit, exit_head_t, sung_end, frames, first_t, last_t, max_over}]
         sa = self._dir.get("safe_area")
         if not sa or not self._strict:
             return
         W, H = VIDEO_SIZE
         en_spec = sa.get("enter")
+        ex_spec = sa.get("exit")
+        exit_acc = {}
         for j, (c, o) in enumerate(zip(self.plan, self.cuts)):
             if not o.glyphs or c.get("scene"):
                 continue          # scene の行は語ごとに行列で描く（自分の置き場）。読み字の安全域は、デモ・測定が描いた外接矩形で見る（_Cut の字の置き方を通らない）
@@ -4363,6 +4413,16 @@ class KineticRenderer:
                 a, b = self._scan_range
                 k0, k1 = max(k0, int(math.floor(a * FPS)) - 1), min(k1, int(math.ceil(b * FPS)) + 1)
             seen = 0
+            ex_len = None           # S2-D0b：退場の長さ（秒）。safe_area.exit を書いた曲の、swap・退場なし以外の行だけ
+            ex_base = None          # 退場の頭の1コマ前に既に重なっていた組（数えない）
+            k_ex_first = None
+            if ex_spec and c.get("exit") not in (None, "swap"):
+                ex_len = _exit_len_sec(c)          # c は _fit_exit_to_tail の後の行（fade に落ちた行は fade の長さ）。描画の _exit_state と同じ定義
+                if c.get("sung_end") is None:
+                    raise LookError(f"行{c['index']}：退場の間の安全域を記録だけにする（safe_area.exit）には、歌い終わり（sung_end）が要ります。止めました")
+                if c["end"] - ex_len < c["sung_end"] - 1e-9:
+                    raise LookError(f"行{c['index']}：退場の頭（{c['end'] - ex_len:.2f}秒＝終わり {c['end']:.2f} − 退場 {ex_len:.2f}）が歌い終わり（{c['sung_end']:.2f}秒）より前です（退場 {c['exit']}）。"
+                                    f"退場を短くするか、余韻を延ばしてください。止めました")
             k_enter = self._enter_last_frame(j) if en_spec else None      # 入りの最後のコマ（読む間に入れる）。direction に safe_area.enter があり W6 の入りを持つ行だけ
             sa_enter = None
             if k_enter is not None:
@@ -4390,11 +4450,36 @@ class KineticRenderer:
                 x0, y0, x1, y1 = self._deco_box(t, (x0, y0, x1, y1))      # 増補のカメラの姿勢（S2-K1）
                 in_enter = k_enter is not None and k < k_enter
                 over = _safe_area_over(sa_enter if in_enter else sa, x0, y0, x1, y1)
+                in_exit = ex_len is not None and tc - c["start"] >= dur - ex_len - 1e-9
+                if in_exit and k_ex_first is None:
+                    k_ex_first = k
+                if over and in_exit:
+                    # S2-D0b：退場の間は枠で止めず記録する。門②：退場する字の箱が、ほかの読み字（歌っている行以外の描いている行・歌っている行の上へ送る写し）の箱に入ったら止める。
+                    # 退場の頭の1コマ前に既に重なっていた組は数えない
+                    if ex_base is None:
+                        ex_base = set(self._exit_pairs(j, k_ex_first - 1))
+                    hit = sorted(set(self._exit_pairs(j, k)) - ex_base, key=str)
+                    if hit:
+                        raise LookError(f"行{c['index']}・{t:.2f}秒：退場（{c['exit']}）する字が、ほかの読み字の箱に入りました（{hit[0][1][0]}{hit[0][1][1]}・字{hit[0][0]}）。"
+                                        f"退場の間の安全域は記録だけにしていますが、ほかの読み字に重なる退場は止めます。退場を替えるか、重なる相手を外してください")
+                    ev = exit_acc.setdefault(j, {"line": c["index"], "exit": c["exit"], "exit_head_t": round(c["end"] - ex_len, 3), "sung_end": c["sung_end"],
+                                                 "frames": 0, "first_t": round(t, 3), "last_t": round(t, 3), "max_over": {}})
+                    ev["frames"] += 1
+                    ev["last_t"] = round(t, 3)
+                    for lab_, px_ in _over_px(over).items():
+                        ev["max_over"][lab_] = max(ev["max_over"].get(lab_, 0.0), px_)
+                    continue
                 if over:
                     phase = (f"（入りの間。入りの最後のコマは {k_enter / FPS:.3f}秒・{o.mot.names[0]}）" if in_enter else
                              (f"（読む間。入りの最後のコマ {k_enter / FPS:.3f}秒から）" if k_enter is not None else ""))
                     raise LookError(f"行{c['index']}・{t:.2f}秒：読み字が安全域（safe_area）からはみ出します（{'、'.join(over)}）{phase}。"
                                     f"text_y・大きさ・carry・構図を見直してください。黙って縮めず止めました{self._align_hint(o)}")
+        for j, ev in sorted(exit_acc.items()):
+            ev["max_over"] = {k_: round(v_, 1) for k_, v_ in ev["max_over"].items()}
+            self.exit_safe_events.append(ev)
+        if self.exit_safe_events:
+            self.look_notes.append("退場の間の安全域の外（safe_area.exit: record。止めずに記録）：" + "、".join(
+                f"行{e['line']} {e['exit']} {e['frames']}コマ・最大 " + " ".join(f"{k_}へ {v_}px" for k_, v_ in e["max_over"].items()) for e in self.exit_safe_events))
         for j, recs in sorted(self._up_of.items()):
             # 送った行の写し（page.axis: "up"）：描く区間
             k_enter_j = self._enter_last_frame(j) if en_spec else None      # S2-K2：歌っている行 j の入りの最後のコマ（歌っている行と同じ境目。時刻を別に持たない）（歌っている行の入りのコマ〜消す時刻）の全フレームで、写しの外接矩形（動かない）を同じ式で検査する
@@ -5504,7 +5589,7 @@ class KineticRenderer:
 
     # --- 点の層（direction の points。読み字の下に敷く） ---
 
-    def _up_copy_box(self, j, rec):
+    def _up_copy_box(self, j, rec, zoom=True):
         """送った行の写し（self._up_of[j] の rec）の箱（画面の座標。カメラの前）：最後の状態の glyph_box（with_motion）＋overlay_boxes の外接を、
         歌っている行 j の寄り（impact_zoom。_compute_cut_rects が行の箱に当てるのと同じ式）で画面の中心から拡大。字が無ければ None（S2-D0a。点の層の空けに足す）"""
         W, H = VIDEO_SIZE
@@ -5515,7 +5600,7 @@ class KineticRenderer:
         if not boxes:
             return None
         boxes += oc.overlay_boxes(t_, dur_p)
-        z = 1.0 + self.impact_zoom.get(self.plan[j]["index"], 0.0)
+        z = 1.0 + self.impact_zoom.get(self.plan[j]["index"], 0.0) if zoom else 1.0      # zoom=False：カメラの前の座標（S2-D0b の門②。退場する字の箱と同じ座標で比べる）
         x0, y0, x1, y1 = min(b_[0] for b_ in boxes), min(b_[1] for b_ in boxes), max(b_[2] for b_ in boxes), max(b_[3] for b_ in boxes)
         return (W / 2 + (x0 - W / 2) * z, H / 2 + (y0 - H / 2) * z, W / 2 + (x1 - W / 2) * z, H / 2 + (y1 - H / 2) * z)
 
