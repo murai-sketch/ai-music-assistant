@@ -250,6 +250,7 @@ class Geo:
         self.w = [float(g["img"].width) for g in glyphs]
         self.h = [float(g["img"].height) for g in glyphs]
         self.u = [g.get("u") or "" for g in glyphs]
+        self.foot = [g.get("foot_dy") for g in glyphs]       # 字の画像の中心から書体のベースラインまでの縦の距離（横組みの字だけ。無ければ None）
         self.row = [int(g["row"]) for g in glyphs]
         self.em = [float(g.get("gsize") or size) for g in glyphs]
         # 読む順（行ごと・行の中は字の並びの順。縦組みは列が右から左、列の中は上から下）

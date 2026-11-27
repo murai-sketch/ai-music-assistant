@@ -1692,6 +1692,7 @@ class _Cut:
                     alt = (alt_key, alt_g[0])
                 img, l, t, adv = g
                 w, h = img.size
+                foot_dy = None       # 字の画像の中心から、その字の書体のベースラインまでの縦の距離（横組みの字だけ。斜めの支点を足にする保持が読む）
                 if vt and vt_wp is not None:
                     # 変形のある縦組みの行：マス（送りの積み上げ）の中心から、枠（大きさ gsize）の中のインクの位置の分だけずらした画像の中心
                     starts_, cells_ = vt_cell0[ri]
@@ -1713,6 +1714,8 @@ class _Cut:
                         drop = 0.0                    # 変形の意匠は字の枠の上端をそろえる（見本と同じ）。emphasis だけは既存の仮名の落とし方
                     cx = x + l + w / 2
                     cy = y0 + t + h / 2 + drop + (wp["dy"] if wp is not None else 0.0)
+                    if wp is None and not arc_r:
+                        foot_dy = (drop + sprites.fonts.get(fpath, gsize).getmetrics()[0]) - (t + h / 2)
                     x += adv + (look["tracking"] * gsize if look is not None else 0)
                     angle = wp["deg"] if wp is not None else 0
                     if arc_r:
@@ -1730,6 +1733,8 @@ class _Cut:
                     "key": key, "img": img, "cx": cx, "cy": cy, "order": order, "row": ri,
                     "angle": angle, "mis": mis, "u": ch, "sub": (fpath, gsize, fill, stroke, gsw, bool(vt or vertical)),
                 })
+                if foot_dy is not None:
+                    glyphs[-1]["foot_dy"] = foot_dy
                 if self.treats:
                     glyphs[-1]["flat"] = unit_first
                     glyphs[-1]["ch"] = ch

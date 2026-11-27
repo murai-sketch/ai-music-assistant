@@ -1277,8 +1277,46 @@ def reads_beat(principle, params):
     return beat_reading(principle, params) is not None
 
 
+_HEAD_DESCENT_MAX = 2.0      # 頭の字のインクがベースラインより下へこれ（px）を越えて出る段では、頭の語を傾けない
+
+
+def _lean_foot(geo, out, A, idx, head_right):
+    """beat_lean の斜めの支点を、字の中心でなく段のベースラインにする。motion_image は skew を 0.5度に丸め、字の画像の中心を支点に
+    中心より下を右へ tan(skew)×距離 ずらす。同じ丸めの値で、ベースライン上の点が動かないよう dx を打ち消す。
+    head_right＝各段の頭の語（最初の空白より前の字の全部）は、上の端が右へ出る向き（skew が負）にだけ傾け、右向きでないコマは 0。
+    頭の字のインクがベースラインより _HEAD_DESCENT_MAX を越えて下に出る段では頭の語を傾けない。ほかの語は今の beat_lean と同じ向きと量"""
+    if geo.vert:
+        raise ValueError("beat_lean_foot は縦組みでは使えません（支点は横組みのベースライン）")
+    if any(f is None for f in geo.foot):
+        raise ValueError("beat_lean_foot：この行の字にベースラインの情報がありません（横組みの通常の組版の行だけで使えます）")
+    for L in geo.lines:
+        js = L["js"]
+        base = max(geo.cy[i] + geo.foot[i] for i in js)        # 段のベースライン（行の座標）
+        head = set()
+        static = False
+        if head_right:
+            for i in js:
+                if geo.u[i].isspace():
+                    break
+                head.add(i)
+            static = bool(head) and geo.cy[js[0]] + geo.h[js[0]] / 2 > base + _HEAD_DESCENT_MAX
+        for i in js:
+            if geo.u[i].isspace():
+                continue
+            j = geo.word_of[i]
+            sk = A * (1 if (j + idx) % 2 else -1)
+            sk = round(sk / 0.5) * 0.5
+            if i in head and (static or sk > 0):
+                continue
+            if sk == 0:
+                continue
+            _gs(out, i, skew=sk, dx=-math.tan(math.radians(sk)) * (base - geo.cy[i]))
+    return out
+
+
 _WM = {"mode": ("choice", ["pulse", "rock", "ride", "lean", "breath"], "pulse"), "amp": ("num", 0.0, 4.0, 1.0), "per": ("num", 0.2, 2.0, 0.52),
-       "hz": ("num", 0.05, 3.0, 0.55), "anchor": ("choice", ["center", "head"], "center")}
+       "hz": ("num", 0.05, 3.0, 0.55), "anchor": ("choice", ["center", "head"], "center"),
+       "pivot": ("choice", ["center", "foot"], "center"), "head_right": ("bool", False)}
 
 
 @register("hold", "word_motion", _WM)
@@ -1329,6 +1367,8 @@ def word_motion(ctx, P):
         A = 18 * amt * MK * math.exp(-s0 * 4.5) * math.cos(s0 * 15)
         if abs(A) < 0.1:
             return out
+        if P["pivot"] == "foot":
+            return _lean_foot(geo, out, A, idx, P["head_right"])
         for i in range(geo.n):
             j = geo.word_of[i]
             _gs(out, i, skew=A * (1 if (j + idx) % 2 else -1))

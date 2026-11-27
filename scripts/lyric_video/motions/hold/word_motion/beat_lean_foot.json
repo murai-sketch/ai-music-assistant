@@ -1,0 +1,14 @@
+{
+ "principle": "word_motion",
+ "name": "beat_lean_foot",
+ "label": "拍で傾く（足を支点に）",
+ "note": "拍ごとに語が傾き、バネで直る。傾きの支点は段のベースライン（字の足は動かない）。各段の頭の語は上の端が右へ出る向きにだけ傾き、頭の字が段のベースラインより下へ出る段では頭の語は傾けない。縦組みでは使えない",
+ "phase": "hold",
+ "vertical": "none",
+ "params": {
+  "mode": "lean",
+  "pivot": "foot",
+  "head_right": true,
+  "amp": 1.0
+ }
+}
