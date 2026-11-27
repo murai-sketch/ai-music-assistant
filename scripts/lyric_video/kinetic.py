@@ -1718,7 +1718,7 @@ class _Cut:
                     cx = x + l + w / 2
                     cy = y0 + t + h / 2 + drop + (wp["dy"] if wp is not None else 0.0)
                     if wp is None and not arc_r:
-                        foot_dy = (drop + sprites.fonts.get(fpath, gsize).getmetrics()[0]) - (t + h / 2)
+                        foot_dy = sprites.fonts.get(fpath, gsize).getmetrics()[0] - (t + h / 2)       # cy が drop を含むので、ここでは足さない
                     x += adv + (look["tracking"] * gsize if look is not None else 0)
                     angle = wp["deg"] if wp is not None else 0
                     if arc_r:
@@ -4153,7 +4153,7 @@ class KineticRenderer:
         c, o = self.plan[j], self.cuts[j]
         dur = c["end"] - c["start"]
         tl = self._cut_time(j, t) - c["start"]
-        dx, dy, scale, angle, alpha, _ct, _cr = o.glyph_state(g, tl, dur, hold=False)
+        dx, dy, scale, angle, alpha, ct, cr = o.glyph_state(g, tl, dur, hold=False)
         if alpha <= 0.02:
             return "字が描かれていません（不透明度 0.02 以下）"
         gi = o._glyph_index(g)
@@ -4193,6 +4193,17 @@ class KineticRenderer:
                     ox, oy = ox * q(scale * psx_, 0.02), oy * q(scale * psy_, 0.02)
                     th = math.radians(round(total - rot))
                     return (px_ + ox * math.cos(th) + oy * math.sin(th), py_ - ox * math.sin(th) + oy * math.cos(th))
+        # 字の画像の中で隠れている点（窓 clipx・clipy と、字の上・右を切る ct・cr。motion_image と同じ丸めと切り方）は、描かれていない
+        iw, ih = g["img"].size
+        col, row = int(round(lx + iw / 2)), int(math.floor(ly + ih / 2 - 1e-9))
+        cx_, cy_ = ex["clipx"] if ex is not None else None, ex["clipy"] if ex is not None else None
+        if cx_ is not None and not (int(round(iw / 2 + round(cx_[0] / 2) * 2)) <= col < int(round(iw / 2 + round(cx_[1] / 2) * 2))):
+            return "点が窓（横）で隠れて描かれていません"
+        if cy_ is not None and not (int(round(ih / 2 + round(cy_[0] / 2) * 2)) <= row < int(round(ih / 2 + round(cy_[1] / 2) * 2))):
+            return "点が窓（縦）で隠れて描かれていません"
+        ct_, cr_ = round(ct * 20) / 20, round(cr * 20) / 20
+        if ct_ > 0 and row < int(ih * ct_) or cr_ > 0 and col >= max(int(iw * (1 - cr_)), 0):
+            return "点が字の切り（上・右）で隠れて描かれていません"
         lx, ly = lx * q(sx * scale, 0.02), ly * q(sy * scale, 0.02)
         if skew:
             lx += math.tan(math.radians(q(skew, 0.5))) * ly
