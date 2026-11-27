@@ -4415,9 +4415,10 @@ class KineticRenderer:
             seen = 0
             ex_len = None           # S2-D0b：退場の長さ（秒）。safe_area.exit を書いた曲の、swap・退場なし以外の行だけ
             ex_base = None          # 退場の頭の1コマ前に既に重なっていた組（数えない）
-            k_ex_first = None
+            k_ex_head = None          # 退場の頭のコマ（式から出す。走査の最初のコマではない：走査が退場の途中から始まっても、頭の1コマ前は頭の1コマ前）
             if ex_spec and c.get("exit") not in (None, "swap"):
                 ex_len = _exit_len_sec(c)          # c は _fit_exit_to_tail の後の行（fade に落ちた行は fade の長さ）。描画の _exit_state と同じ定義
+                k_ex_head = int(math.ceil((c["end"] - ex_len) * FPS - 1e-9))
                 if c.get("sung_end") is None:
                     raise LookError(f"行{c['index']}：退場の間の安全域を記録だけにする（safe_area.exit）には、歌い終わり（sung_end）が要ります。止めました")
                 if c["end"] - ex_len < c["sung_end"] - 1e-9:
@@ -4451,13 +4452,11 @@ class KineticRenderer:
                 in_enter = k_enter is not None and k < k_enter
                 over = _safe_area_over(sa_enter if in_enter else sa, x0, y0, x1, y1)
                 in_exit = ex_len is not None and tc - c["start"] >= dur - ex_len - 1e-9
-                if in_exit and k_ex_first is None:
-                    k_ex_first = k
                 if over and in_exit:
                     # S2-D0b：退場の間は枠で止めず記録する。門②：退場する字の箱が、ほかの読み字（歌っている行以外の描いている行・歌っている行の上へ送る写し）の箱に入ったら止める。
                     # 退場の頭の1コマ前に既に重なっていた組は数えない
                     if ex_base is None:
-                        ex_base = set(self._exit_pairs(j, k_ex_first - 1))
+                        ex_base = set(self._exit_pairs(j, k_ex_head - 1))
                     hit = sorted(set(self._exit_pairs(j, k)) - ex_base, key=str)
                     if hit:
                         raise LookError(f"行{c['index']}・{t:.2f}秒：退場（{c['exit']}）する字が、ほかの読み字の箱に入りました（{hit[0][1][0]}{hit[0][1][1]}・字{hit[0][0]}）。"
