@@ -3974,6 +3974,7 @@ class KineticRenderer:
         self._stack_prev = {}       # 行 j（0 始まり）を描くとき、一緒に薄く残す前の列 [(行, 不透明度)]。stack の無い曲は空
         self._page_of = {}          # page（送り。U1）：行 j（0 始まり）→ その行の group。page の無い曲は空（何も通らない）
         self._page_list = {}        # 行 j → 一緒に描く送られた行 [(行 p, 何行前か r)]
+        self.enter_overlap_events = []      # S2-X5：入りの間の写しとの重なり（enter_overlap の行だけ）。[{line, word, frames_below_4_5, frames_overlapping, min_ratio, first_t, last_t}]
         self._up_of = {}            # page.axis: "up"：行 j（0 始まり）→ 送った行の写し [{p, cut, until, ...}]。axis: "x" の曲は空
         self._page_w = []
         self._page_fx = False       # focus・trace を書いた group がある（T39）
@@ -4354,6 +4355,8 @@ class KineticRenderer:
 
         if not self._up_of:
             return
+        counts = {}          # (行番号, 語の番号) → {"frames": 数, "min_ratio": 最小, "first": 最初の時刻, "last": 最後の時刻, "n_overlap": 重なったコマ数}
+        self.enter_overlap_events = []
         for j, recs in sorted(self._up_of.items()):
             cj, oj = self.plan[j], self.cuts[j]
             dur_j = cj["end"] - cj["start"]
@@ -4369,6 +4372,8 @@ class KineticRenderer:
                 if self._scan_range is not None:
                     a, b = self._scan_range
                     k0, k1 = max(k0, int(math.floor(a * FPS)) - 1), min(k1, int(math.ceil(b * FPS)) + 1)
+                # enter_overlap に書いた行：入りの間（入りの最後のコマの前）だけ止めずに、重なった写しの字の比を語ごとに数える（S2-X5）。読む間・書かない行は止める
+                k_enter = self._enter_last_frame(j) if rec.get("enter_overlap") else None
                 for k in range(k0, k1 + 1):
                     t = k / FPS
                     tl = self._cut_time(j, t) - cj["start"]
@@ -4377,9 +4382,79 @@ class KineticRenderer:
                         continue
                     bj += oj.overlay_boxes(tl, dur_j)
                     top = min(b_[1] for b_ in bj)
+                    if bottom > top + 1e-6 and k_enter is not None and k < k_enter:
+                        self._count_enter_overlap(j, rec, k, tl, dur_j, counts)
+                        continue
                     if bottom > top + 1e-6:
                         raise LookError(f"行{cj['index']}・{t:.2f}秒：送った行（行{cp['index']}）の写しの下端 {bottom:.1f}px が、歌っている行の上端 {top:.1f}px に重なります"
                                         f"（入り・保持の動きの分を含めて見ています。gap_ratio を上げるか、この境目で group を分けてください）")
+        for (line, wi), v in sorted(counts.items()):
+            self.enter_overlap_events.append({"line": line, "word": wi, "frames_below_4_5": v["below"], "frames_overlapping": v["n"],
+                                              "min_ratio": round(v["min"], 2), "first_t": round(v["first"], 3), "last_t": round(v["last"], 3)})
+        if self.enter_overlap_events:
+            tot = {}
+            for e in self.enter_overlap_events:
+                tot[e["line"]] = tot.get(e["line"], 0) + e["frames_below_4_5"]
+            self.look_notes.append("入りの間の、送った行の写しとの重なり（enter_overlap に書いた行だけ止めずに数える。読み字の比 4.5 を割ったコマ数、行ごとの合計）："
+                                   + "・".join(f"行{ln}＝{n}コマ" for ln, n in sorted(tot.items())) + "（語ごとの内訳は enter_overlap_events）")
+
+    def _glyph_words(self, o):
+        """行 o の字の「語」の番号（空白の字で切る。段をまたがない）。{id(字): 番号}"""
+        m, wi, prev_row, in_word = {}, 0, None, False
+        for g in o.glyphs:
+            if g.get("row") != prev_row and in_word:
+                wi += 1
+                in_word = False
+            prev_row = g.get("row")
+            if (g.get("u") or "").isspace():
+                if in_word:
+                    wi += 1
+                    in_word = False
+            else:
+                m[id(g)] = wi
+                in_word = True
+        return m
+
+    def _count_enter_overlap(self, j, rec, k, tl, dur_j, counts):
+        """S2-X5：コマ k で、歌っている行 j の字（描く順は写しの上）が送った行の写しの字の外接に重なる語ごとに、重なった写しの字の比を出して数える。
+        比＝重なった画素のうち写しのインク側と紙側の比：歌っている行の字（不透明度 a、glyph_state）を、写し（不透明度 dim）の上から描く（コードの描く順どおり）。
+        式は look.contrast・over・worst_bg（worst_contrast と同じ最悪の地）。不透明度は glyph_state から取る（式を写さない）"""
+        import look as look_mod
+
+        oj, oc, cj = self.cuts[j], rec["cut"], self.plan[j]
+        words = getattr(oj, "_s2x5_words", None)
+        if words is None:
+            words = oj._s2x5_words = self._glyph_words(oj)
+        cp = self.plan[rec["p"]]
+        dur_p = cp["end"] - cp["start"]
+        tcp = self._last_state_t(rec["p"]) - cp["start"]
+        copy_boxes = [b_ for b_ in (oc.glyph_box(g, tcp, dur_p, with_motion=True) for g in oc.glyphs) if b_ is not None]
+        pal_j = self.theme["palettes"][cj["bg"]]
+        fg_copy = oc.colors[0]
+        fg_sing = oj.colors[0]
+        paper = look_mod.worst_bg(fg_copy, pal_j["bg"], rec["dim"])
+        worst = {}
+        for g in oj.glyphs:
+            wi = words.get(id(g))
+            if wi is None:
+                continue
+            b = oj.glyph_box(g, tl, dur_j, with_motion=True)
+            if b is None:
+                continue
+            a = oj.glyph_state(g, tl, dur_j)[4]
+            if not any(b[0] < c[2] and c[0] < b[2] and b[1] < c[3] and c[1] < b[3] for c in copy_boxes):
+                continue
+            ink = look_mod.over(fg_sing, look_mod.over(fg_copy, pal_j["bg"], rec["dim"]), a)
+            pap = look_mod.over(fg_sing, paper, a)
+            r = look_mod.contrast(ink, pap)
+            worst[wi] = min(worst.get(wi, 99.0), r)
+        t = k / FPS
+        for wi, r in worst.items():
+            v = counts.setdefault((cj["index"], wi), {"below": 0, "n": 0, "min": 99.0, "first": t, "last": t})
+            v["n"] += 1
+            v["below"] += 1 if r < look_mod.COUNTER_MIN_CONTRAST else 0
+            v["min"] = min(v["min"], r)
+            v["last"] = t
 
     def _check_rule_in(self):
         """検査（止める）：rule_in の線（字の外接矩形の下端 + RULE_GAP から RULE_PX）が safe_area の下端に収まること。余白が足りない行には付けられない"""
@@ -4642,7 +4717,8 @@ class KineticRenderer:
                 if bc and bj and max(b_[3] for b_ in bc) > min(b_[1] for b_ in bj) + 1e-6:
                     raise LookError(f"{where}：送った行の写しの下端 {max(b_[3] for b_ in bc):.1f}px が、歌っている行の上端 {min(b_[1] for b_ in bj):.1f}px に重なります"
                                     f"（gap_ratio を上げるか、この境目で group を分けてください）")
-                self._up_of.setdefault(j, []).append({"p": pp, "cut": oc, "until": until, "dim": dim, "line": k, "text_top": top_c, "gap": gap, "end": ends[k - 1]})
+                self._up_of.setdefault(j, []).append({"p": pp, "cut": oc, "until": until, "dim": dim, "line": k, "text_top": top_c, "gap": gap, "end": ends[k - 1],
+                                                 "enter_overlap": k in (g.get("enter_overlap") or ())})
 
     # --- 裏写り（C2。T39 回3）：切れ目で、前の紙の字が左右反転・ぼけ・ごく薄く、背景のすぐ上（点の層・読み字より下）に透ける ---
 

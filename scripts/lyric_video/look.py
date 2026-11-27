@@ -302,9 +302,9 @@ STACK_OPTIONAL_KEYS = {"right", "gap"}           # right：最初の行の右端
 STACK_END = "end"                                # clear_at_line の値：曲の終わりまで残す（最後の字幕に出す行を含む stack だけ）
 PAGE_TOP_KEYS = {"right", "gap", "groups"} | {n for n in _parts.names("page") if _parts.info("page", n)["where"] == "page"}       # page（送り。次の行の開始で、前の行を右へ1行分送る）
 PAGE_GROUP_KEYS = {"lines", "keep", "dims"}      # 必須
-PAGE_GROUP_OPTIONAL_KEYS = {"fade", "shift_sec", "out", "readable"} | {n for n in _parts.names("page") if not _parts.info("page", n)["where"]}
+PAGE_GROUP_OPTIONAL_KEYS = {"fade", "shift_sec", "out", "readable", "enter_overlap"} | {n for n in _parts.names("page") if not _parts.info("page", n)["where"]}
 PAGE_UP_GROUP_KEYS = {"sent_px", "gap_ratio", "sung_end", "tail"}     # axis: "up"（横組みの行を上へ送って残す）の group で必須
-PAGE_UP_OPTIONAL_KEYS = {"sent_accent"}                                # 任意（既定 true）。false なら送った行を差し色なし（全部の字を本文の色）で組む
+PAGE_UP_OPTIONAL_KEYS = {"sent_accent", "enter_overlap"}                                # 任意（既定 true）。false なら送った行を差し色なし（全部の字を本文の色）で組む
 PAGE_X_ONLY_KEYS = {"right", "gap", "back", "fade", "clear", "pull", "enter", "focus", "trace", "soak", "out"}   # axis: "x"（縦組みの右送り）だけの項目。"up" では書けない
 PAGE_AXES = ("x", "up")
 PULL_KEYS = {"at_line", "back", "sec"}            # 引き戻し（T40 S3）：at_line を歌い始めて送られた前の行が、送りきってから gap の back 割だけ左へ戻る
@@ -751,6 +751,11 @@ def _validate_page(page, n_lines, by_line, direction, theme):
                 raise LookError(f"direction: {where}.tail は 0 より大きく 10 以下の秒数（送った行の余韻）で書いてください")
             if "sent_accent" in g and not isinstance(g["sent_accent"], bool):
                 raise LookError(f"direction: {where}.sent_accent は true か false で書いてください")
+            eo_ = g.get("enter_overlap")
+            if eo_ is not None and (not isinstance(eo_, list) or not eo_ or len(set(eo_)) != len(eo_)
+                                    or any(isinstance(x, bool) or not isinstance(x, int) or not ln[0] <= x <= ln[1] for x in eo_)):
+                raise LookError(f"direction: {where}.enter_overlap は、この group の歌っている行（行{ln[0]}〜{ln[1]}）の行番号の配列で書いてください"
+                                f"（重複なし。書いた行の入りの間だけ、送った行の写しとの重なりを止めずに数えて報告する。true や group まるごとの指定はできない）")
             se_ = g["sung_end"]
             want_ = {str(k) for k in range(ln[0] - 1, ln[1])}
             if (not isinstance(se_, dict) or set(map(str, se_)) != want_
