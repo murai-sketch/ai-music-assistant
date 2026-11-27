@@ -107,6 +107,15 @@ class Runtime:
             ln = 0.0
         return (t_abs - beats[k], k, ln)
 
+    def _hold_beat(self, t_abs):
+        """保持だけに渡す拍の格子（行の hold_grid {period, t0}。書いた行だけ）。(拍からの秒, 拍の番号 k, 周期)。拍の時刻は毎回 t0 + k×周期で計算する（足し算で積まない）"""
+        g = self.cut.get("hold_grid")
+        if not g:
+            return None
+        per, t0 = g["period"], g["t0"]
+        k = int(math.floor((t_abs - t0) / per + 1e-9))
+        return (t_abs - (t0 + k * per), k, per)
+
     def lens(self, dur):
         """入り・退場の長さ（秒）"""
         en, ho, ex = self.names
@@ -136,7 +145,7 @@ class Runtime:
         beat = self._beat(t_abs)
         res = []
 
-        def ctx(phase, p, t, dphase, amt=1.0):
+        def ctx(phase, p, t, dphase, amt=1.0, beat=beat):
             c = km.Ctx(geo, phase, p, t, amt, step, tl, seed, beat, self.pal(), dur, dphase, cut_n=geo.n)
             c.anchor = o.anchor
             return c
@@ -158,7 +167,7 @@ class Runtime:
                 since = f - E
                 amt = min(since / (0.25 * FPS), 1.0) * min(max(remain, 0.0) / max(lx * FPS if ex else o._exit_frames(dur), 1.0), 1.0)
                 if amt > 0:
-                    res.append(("hold", ho, km.run("hold", ho, ctx("hold", 0.0, tl, 0.0, amt))))
+                    res.append(("hold", ho, km.run("hold", ho, ctx("hold", 0.0, tl, 0.0, amt, self._hold_beat(t_abs) if cut.get("hold_grid") else beat))))
         self._cache[key] = res
         return res
 

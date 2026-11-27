@@ -6958,6 +6958,7 @@ def apply_direction(plan, direction, vdefaults, alignment=None, words=None, use_
         c.pop("layout_design", None)       # 構図の原理の意匠（書いた行だけプランに入れる）
         c.pop("scene", None)               # 動きつき構図・立体・紙の変形（書いた行だけプランに入れる）
         c.pop("treat", None)               # 字の加工の意匠（書いた行だけプランに入れる。PLAN_VERSION は上げない）
+        c.pop("hold_grid", None)           # 保持の拍の格子（hold_beat を書いた行だけプランに入れる）
         c.update({"decor": None, "texture": None, "hold": None, "exit": None, "under": None, "bgfx": None,
                   "wipe": "straight", "emphasis": False, "koma": 0, "flash": False,
                   "echo": False, "camera": "still", "creep": 0.0, "shake": 0, "land_zoom": 0.0,
@@ -7006,6 +7007,8 @@ def apply_direction(plan, direction, vdefaults, alignment=None, words=None, use_
             for hk in ("hold_amp", "hold_hz"):
                 if it.get(hk) is not None:
                     c[hk] = float(it[hk])      # 書いた行だけプランに入れる（書かない曲のプランは今までと同じ）
+            if it.get("hold_beat") is not None:
+                c["hold_grid"] = look.hold_grid_for(direction["hold_grid"], it["hold_beat"])     # 保持の拍の格子（"1"＝毎拍、"P0"・"P1"＝2拍に1回。畳んだ値。書いた行だけ）
             if it["hold"] == CARRY:
                 c["carry"] = json.loads(json.dumps(it["carry"]))      # 書き込み先（プラン）と direction を共有しない
         if it.get("soak") is not None:

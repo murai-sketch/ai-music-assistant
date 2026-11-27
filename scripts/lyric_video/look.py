@@ -280,14 +280,14 @@ LINE_ITEM_KEYS = {"voice", "tail", "end", "exit", "entrance", "layout", "hold", 
                   "impact", "land", "karaoke_land", "counter", "solo", "break_after", "min_px", "max_col_chars", "ink", "text_y",
                   "carry", "accent_rows", "row_roles", "row_lengths", "clear_cap", "karaoke_cap", "hidden", "bouten", "karaoke_at",
                   "col_lengths", "hold_amp", "hold_hz", "trans", "trans_sec", "trans_seed", "treat",
-                  "row_words", "text_left", "text_top", "row_reveal", "turn", "turn_head"} | set(_parts.names("item")) | set(_parts.PRINCIPLES)   # 構図の原理の意匠名（<原理>: <意匠>。layout: <原理> の行だけ）／treat：字の加工の意匠の名前の配列（原理/意匠。1カット2つまで。kinetic_treat）／trans・trans_sec・trans_seed：その行の頭の境目に掛ける場面のつなぎの名前（登録表の trans 群）と長さ（秒。省略可）と、向き・本数などの引き直し（整数。省略は 0）／soak：歌っている行の染み込み／hold_amp・hold_hz：hold: breathe の振幅と周期。col_lengths：縦組みの列の字数を直接指定（単一の句が12字を超える行は、組み立て前の段が自動の折りで決まるため break_after では指定できない）
+                  "row_words", "text_left", "text_top", "row_reveal", "turn", "turn_head", "hold_beat"} | set(_parts.names("item")) | set(_parts.PRINCIPLES)   # 構図の原理の意匠名（<原理>: <意匠>。layout: <原理> の行だけ）／treat：字の加工の意匠の名前の配列（原理/意匠。1カット2つまで。kinetic_treat）／trans・trans_sec・trans_seed：その行の頭の境目に掛ける場面のつなぎの名前（登録表の trans 群）と長さ（秒。省略可）と、向き・本数などの引き直し（整数。省略は 0）／soak：歌っている行の染み込み／hold_amp・hold_hz：hold: breathe の振幅と周期。col_lengths：縦組みの列の字数を直接指定（単一の句が12字を超える行は、組み立て前の段が自動の折りで決まるため break_after では指定できない）
 # text_left・text_top と一緒に書ける入り：字の大きさ・傾き・並び（spread は終わりに字間が開いたまま）を動かさないもの。W6 の入り（意匠の名前）は動かしうるので、確かめるまで書けない
 TEXT_POS_ENTRANCES_OK = ("cut", "karaoke", "slide_l", "slide_r", "dash", "mask", "fall", "float", "shake", "neon", "erase")
 ACCENT_MODES = ("none", "key_word", "fill", "outline", "glow", "rows")   # rows：accent_rows の段だけ差し色（T35 L1）
 ITEM_ALIASES = {"tail_sec": "tail"}
 VOICE_ITEM_KEYS = {"role", "tail", "palette"}
 DIRECTION_TOP_KEYS = {"n_lines", "voices", "lines", "look", "key_word", "bg_transitions",
-                      "impacts", "slam_voice", "karaoke", "counter", "interludes", "vertical", "points", "safe_area", "latin_row_chars"} | set(_parts.names("layer"))   # stack・page・halftone・backdrops は登録表の layer 群
+                      "impacts", "slam_voice", "karaoke", "counter", "interludes", "vertical", "points", "safe_area", "latin_row_chars", "hold_grid"} | set(_parts.names("layer"))   # stack・page・halftone・backdrops は登録表の layer 群
 CARRY_DIRS = ("down", "up")          # carry（行全体を一定の速さで動かす保持）の向き
 CARRY_KEYS = {"px_s", "dir"}
 STACK_KEYS = {"lines", "dim", "clear_at_line"}   # stack（前の列を残して薄くする）
@@ -309,6 +309,8 @@ BACK_OPACITY_MAX = 0.3                                              # 裏写り�
 SOAK_R_MAX = 30.0                                  # 暈の最終の半径の上限（px）
 SOAK_OPACITY_MAX = 0.3                             # 暈の最終の不透明度の上限
 HOLD_AMP_MAX = 0.1                                 # breathe の振幅の上限（±の割合）
+HOLD_GRID_PERIOD_RANGE = (0.2, 2.0)                # hold_grid.period（秒。保持の拍の格子の周期）
+HOLD_BEAT_VALUES = ("1", "P0", "P1")                # hold_beat：毎拍／2拍に1回（t0 の側＝偶数番／反対の側＝奇数番）
 HOLD_HZ_RANGE = (0.05, 3.0)                        # breathe の周期の指定（Hz）
 PAGE_CLEAR_FROM = ("start", "sung_end")         # clear を行番号の基準で書くときの起点：その行の開始／歌い終わり
 PAGE_OUT_MODES = ("fade", "slide")               # keep を越えた行の消え方：fade＝右へ1行分送られながら 0 へ／slide＝薄れずに画面の外へ出きるまで
@@ -519,6 +521,25 @@ def parse_line_keys(keys, n_lines):
 
 
 SAFE_AREA_KEYS = {"left", "right", "top", "bottom", "corner"}
+
+
+def hold_grid_for(grid, beat):
+    """hold_grid {period, t0} と行の hold_beat から、その行の保持に渡す格子 {period, t0} を畳む。"1"＝そのまま、"P0"＝2拍に1回（偶数番）、"P1"＝2拍に1回（奇数番）。
+    格子の点は毎回 t0 + k×period で計算するので、P1 の t0 は t0 + period（丸めた値を積まない）"""
+    per, t0 = float(grid["period"]), float(grid["t0"])
+    if beat == "1":
+        return {"period": per, "t0": t0}
+    return {"period": 2 * per, "t0": t0 + per if beat == "P1" else t0}
+
+
+def _validate_hold_grid(g):
+    if not isinstance(g, dict) or set(g) != {"period", "t0"}:
+        raise LookError('direction: hold_grid は {"period": 秒, "t0": 秒} の形で書いてください（2つとも必須）')
+    for k, (lo, hi) in (("period", HOLD_GRID_PERIOD_RANGE), ("t0", (0.0, None))):
+        v = g[k]
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v < lo or (hi is not None and v > hi):
+            rng = f"{lo:g}〜{hi:g}" if hi is not None else f"{lo:g} 以上"
+            raise LookError(f"direction: hold_grid.{k} は {rng} の有限の数値で書いてください")
 
 
 def _validate_safe_area(sa):
@@ -1091,6 +1112,20 @@ def validate_direction(direction, n_lines, vdefaults, theme=None):
                     raise LookError(f"direction: 行{n} の {hk} は hold: breathe の行だけに書けます")
                 if isinstance(v_, bool) or not isinstance(v_, (int, float)) or not math.isfinite(v_) or not lo < v_ <= hi:
                     raise LookError(f"direction: 行{n} の {hk} は {lo:g} より大きく {hi:g} 以下の数値で書いてください")
+        if item.get("hold_beat") is not None:
+            hb_ = item["hold_beat"]
+            if not isinstance(hb_, str) or hb_ not in HOLD_BEAT_VALUES:
+                raise LookError(f"direction: 行{n} の hold_beat は {', '.join(HOLD_BEAT_VALUES)} のどれか（文字列）で書いてください")
+            if direction.get("hold_grid") is None:
+                raise LookError(f"direction: 行{n} の hold_beat は最上位の hold_grid を書いたときだけ書けます")
+            import kinetic_motion as km_   # 遅延 import
+            import kinetic_motion_p as kmp_
+
+            if not km_.is_motion("hold", item.get("hold")):
+                raise LookError(f"direction: 行{n} の hold_beat は W6 の保持（意匠の名前）の行だけに書けます（旧来の heartbeat・breathe などには効かない）")
+            d_ = km_.load_design("hold", item["hold"])
+            if not kmp_.reads_beat(d_["principle"], d_["params"]):
+                raise LookError(f"direction: 行{n} の保持 '{item['hold']}' は拍を読まないので hold_beat は書けません（効かない組み合わせは止める）")
         if item.get("soak") is not None:
             _check_soak(item["soak"], f"行{n}")
             if theme is None:
@@ -1120,6 +1155,10 @@ def validate_direction(direction, n_lines, vdefaults, theme=None):
                 raise LookError(f"direction: 行{n} の impact '{item['impact']}' が impacts にありません"
                                 f"（{', '.join(sorted(direction.get('impacts') or {})) or 'impacts なし'}）")
     _validate_stage3(direction, by_line, theme)
+    if "hold_grid" in direction:        # null も検査に通す（黙って効かなくしない）
+        _validate_hold_grid(direction["hold_grid"])
+        if not any(it_.get("hold_beat") is not None for it_ in by_line.values()):
+            raise LookError("direction: hold_grid を書いたのに hold_beat を書いた行がありません（効かない項目は止める）")
     if "latin_row_chars" in direction:
         v_ = direction["latin_row_chars"]
         if isinstance(v_, bool) or not isinstance(v_, int) or not LATIN_ROW_CHARS_RANGE[0] <= v_ <= LATIN_ROW_CHARS_RANGE[1]:

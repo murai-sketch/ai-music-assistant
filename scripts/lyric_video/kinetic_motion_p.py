@@ -1255,6 +1255,16 @@ def fold(ctx, P):
 # ===========================================================================
 # 保持（amt＝量。入りの後に立ち上がり、退場で消える）
 
+# 保持の拍の格子（direction の hold_grid・行の hold_beat）を読む意匠：原理 → 拍を読む mode。look の検査はここを呼ぶ（表は1か所）。
+# ここに無い mode は拍を使わない（hold_beat を書いても効かない）ので、書けないことにする
+BEAT_READING_MODES = {"word_motion": ("pulse", "lean"), "line_motion": ("tick", "track"), "glyph_pick": ("key_pulse", "read_cursor")}
+
+
+def reads_beat(principle, params):
+    """保持の意匠（原理と引数）が拍を読むか"""
+    return (params or {}).get("mode") in BEAT_READING_MODES.get(principle, ())
+
+
 _WM = {"mode": ("choice", ["pulse", "rock", "ride", "lean", "breath"], "pulse"), "amp": ("num", 0.0, 4.0, 1.0), "per": ("num", 0.2, 2.0, 0.52),
        "hz": ("num", 0.05, 3.0, 0.55)}
 
