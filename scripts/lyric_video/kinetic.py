@@ -4236,7 +4236,7 @@ class KineticRenderer:
             geo = o.mot.geo()
             wx = wy = 0.0
             for r, line in enumerate(geo.lines):
-                gi = next((i for i in line["js"] if not geo.u[i].isspace()), None)
+                gi = geo.head_of(line)
                 if gi is None:
                     continue
                 g = o.glyphs[gi]
@@ -4287,7 +4287,7 @@ class KineticRenderer:
             geo = o.mot.geo()
             pts = []
             for r, line in enumerate(geo.lines):
-                gi = next((i for i in line["js"] if not geo.u[i].isspace()), None)
+                gi = geo.head_of(line)
                 if gi is None:
                     continue
                 g = o.glyphs[gi]

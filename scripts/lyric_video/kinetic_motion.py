@@ -309,6 +309,10 @@ class Geo:
         self.bx, self.by = (self.x0 + self.x1) / 2, (self.y0 + self.y1) / 2
         self.key = self._key_glyph()
 
+    def head_of(self, L):
+        """段（self.lines の1要素）の頭の字：読む順で最初の空白でない字の番号（空白だけの段は None）。段の頭の定めはここ1つ（G4・G5b・G5c・C1・S2-K3 が読む）"""
+        return next((i for i in L["js"] if not (self.u[i] or "").isspace()), None)
+
     def _along(self, i):
         return self.cy[i] if self.vert else self.cx[i]
 

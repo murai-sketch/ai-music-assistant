@@ -1304,7 +1304,8 @@ def _lean_foot(geo, out, A, idx, head_right):
                 if geo.u[i].isspace():
                     break
                 head.add(i)
-            static = bool(head) and geo.cy[js[0]] + geo.h[js[0]] / 2 > base + _HEAD_DESCENT_MAX
+            hd = geo.head_of(L)
+            static = bool(head) and geo.cy[hd] + geo.h[hd] / 2 > base + _HEAD_DESCENT_MAX
         for i in js:
             if geo.u[i].isspace():
                 continue
@@ -1388,7 +1389,10 @@ def word_motion(ctx, P):
             # 空白で区切った語が単位＝アポストロフィ・読点は前の語と同じ q で、縮約の語は裂けない）
             for L in geo.lines:
                 q = 0
+                hd = geo.head_of(L)
                 for i in L["js"]:
+                    if hd is None or i < hd:
+                        continue          # 段の頭より前（先頭の空白）は数えない
                     if (geo.u[i] or "").isspace():
                         q += 1
                         continue
@@ -1518,7 +1522,7 @@ def glyph_pick(ctx, P):
         cand = geo.order
         if P["skip_head"]:
             # 各段の最初の字は選ばない（行の頭の字は回らない・大きくならない＝頭の字の足と左の縁が動かない）。候補が無ければ見返さない
-            heads = {L["js"][0] for L in geo.lines if L["js"]}
+            heads = {geo.head_of(L) for L in geo.lines} - {None}
             cand = [i for i in geo.order if i not in heads]
             if not cand:
                 return out
