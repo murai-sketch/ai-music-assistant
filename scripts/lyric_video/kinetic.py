@@ -7740,6 +7740,9 @@ def apply_direction(plan, direction, vdefaults, alignment=None, words=None, use_
         if it.get("scene") is not None:
             c["scene"] = it["scene"]             # 動きつき構図・立体・紙の変形（kinetic_scene の scene 群。書いた行だけ）
         if it.get("camera") is not None:
+            if kinetic_deco.is_deco("cam", it["camera"]) and kinetic_deco.load_design("cam", it["camera"])["params"].get("enter_only") and not kinetic_motion.is_motion("enter", entrance):
+                raise look.LookError(f"direction: 行{c['index']} のカメラ {it['camera']} は入りの間だけ動く版（enter_only）で、行の W6 の入りの長さに合わせます。"
+                                     f"この行の入り（{entrance}）は W6 の入りではありません。W6 の入りを持つ行にだけ使ってください")
             c["camera"] = it["camera"]           # 増補のカメラ（画面全体。kinetic_deco の cam 群。書いた行だけ）
         if it.get("bgfx") is not None:
             c["bgfx"] = "deco:" + it["bgfx"]     # 増補の背景の絵（kinetic_deco の bg 群。書いた行だけ）
