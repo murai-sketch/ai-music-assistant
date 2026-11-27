@@ -551,10 +551,10 @@ def _validate_hold_grid(g):
 
 def _validate_safe_area(sa):
     """safe_area：読み字（carry・踏み込み・画面の寄りを当てた後の外接矩形）が全フレームで入る枠（px。画面は 1080×1920）。
-    {"left", "right"（左右の余白）, "top", "bottom"（枠の上端・下端の y）, "corner": {"y_from", "x_max"}（任意。y が y_from より下では x が x_max まで）}。
+    {"left", "right"（左右の余白）, "top", "bottom"（枠の上端・下端の y）, "corner": {"y_from", "x_max"}（任意。y が y_from より下では x が x_max まで）, "enter"（任意。入りの間だけ左右・右下の角を画面の内側まで広げる。{"sides", "offscreen"}）}。
     値は暫定でコードに持たない（direction に書く）"""
     if not isinstance(sa, dict) or not {"left", "right", "top", "bottom"} <= set(sa) or set(sa) - SAFE_AREA_KEYS:
-        raise LookError("direction: safe_area は {\"left\", \"right\", \"top\", \"bottom\"（必須）, \"corner\": {\"y_from\", \"x_max\"}（任意）} の形で書いてください")
+        raise LookError("direction: safe_area は {\"left\", \"right\", \"top\", \"bottom\"（必須）, \"corner\": {\"y_from\", \"x_max\"}（任意）, \"enter\": {\"sides\", \"offscreen\"}（任意）} の形で書いてください")
     for k in ("left", "right", "top", "bottom"):
         if isinstance(sa[k], bool) or not isinstance(sa[k], (int, float)) or not math.isfinite(sa[k]) or sa[k] < 0:
             raise LookError(f"direction: safe_area.{k} は 0 以上の有限の数値で書いてください（NaN・inf は不可）")
