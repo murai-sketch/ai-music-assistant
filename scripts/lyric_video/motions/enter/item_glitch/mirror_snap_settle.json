@@ -2,7 +2,7 @@
  "principle": "item_glitch",
  "name": "mirror_snap_settle",
  "label": "鏡文字（行き過ぎを小さく）",
- "note": "鏡文字の定まりの行き過ぎ（snap_back）を 2.2 から 0.25 に。入りの最後のコマで行の頭のずれが 1px に収まる値",
+ "note": "鏡文字の定まりの行き過ぎ（snap_back）を 2.2 から 0.05 に。入りの最後のコマで行き過ぎが残らず、行の頭が画の上で1px 左へ出ない値",
  "phase": "enter",
  "dur": {
   "k": 0.45,
@@ -12,7 +12,7 @@
  "min_cut": 0.8,
  "params": {
   "mode": "mirror_snap",
-  "snap_back": 0.25
+  "snap_back": 0.05
  },
  "fast": true,
  "judge": "mirror_snap と同じ（点滅の規則に近い。書き出したあとの measure_flicker で確かめる。自動の割り当てには入れない）"
