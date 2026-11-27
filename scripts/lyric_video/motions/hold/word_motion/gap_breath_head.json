@@ -1,0 +1,12 @@
+{
+ "principle": "word_motion",
+ "name": "gap_breath_head",
+ "label": "語間の呼吸（行の頭を固定）",
+ "note": "段の頭を固定して、語と語のあいだが後ろ向きにだけ広がる。段ごとに数え直し、アポストロフィ・読点は前の語と一緒に動く",
+ "phase": "hold",
+ "params": {
+  "mode": "breath",
+  "anchor": "head",
+  "amp": 1.0
+ }
+}

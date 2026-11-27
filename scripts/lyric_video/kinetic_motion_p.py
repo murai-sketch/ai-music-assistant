@@ -1266,7 +1266,7 @@ def reads_beat(principle, params):
 
 
 _WM = {"mode": ("choice", ["pulse", "rock", "ride", "lean", "breath"], "pulse"), "amp": ("num", 0.0, 4.0, 1.0), "per": ("num", 0.2, 2.0, 0.52),
-       "hz": ("num", 0.05, 3.0, 0.55)}
+       "hz": ("num", 0.05, 3.0, 0.55), "anchor": ("choice", ["center", "head"], "center")}
 
 
 @register("hold", "word_motion", _WM)
@@ -1325,6 +1325,18 @@ def word_motion(ctx, P):
             return out
         A = size * 0.16 * amt * MK * (0.5 - 0.5 * math.cos(t * math.tau * 0.4))
         if A < 0.2:
+            return out
+        if P["anchor"] == "head":
+            # 段の頭を固定して後ろへだけ広がる。q＝その段で、その字より前にある空白の字の数（段ごとに数え直す。
+            # 空白で区切った語が単位＝アポストロフィ・読点は前の語と同じ q で、縮約の語は裂けない）
+            for L in geo.lines:
+                q = 0
+                for i in L["js"]:
+                    if (geo.u[i] or "").isspace():
+                        q += 1
+                        continue
+                    if q:
+                        _gs(out, i, **({"dy": q * A} if V else {"dx": q * A}))
             return out
         for i in range(geo.n):
             j = geo.word_of[i]
