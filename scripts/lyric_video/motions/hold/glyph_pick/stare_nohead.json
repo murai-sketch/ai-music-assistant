@@ -1,0 +1,12 @@
+{
+ "principle": "glyph_pick",
+ "name": "stare_nohead",
+ "label": "見つめる字（段の頭を除く）",
+ "note": "ときどき1字がゆっくり首をかしげてこちらを向き、止まって、戻る。各段の最初の字は選ばない（頭の字は動かない）",
+ "phase": "hold",
+ "params": {
+  "mode": "stare",
+  "skip_head": true,
+  "amp": 1.0
+ }
+}

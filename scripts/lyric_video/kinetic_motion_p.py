@@ -1451,7 +1451,7 @@ def line_motion(ctx, P):
 
 
 _GP = {"mode": ("choice", ["key_pulse", "read_cursor", "outline", "twitch", "stare", "lag"], "key_pulse"), "amp": ("num", 0.0, 4.0, 1.0),
-       "chance": ("num", 0.0, 1.0, 0.28)}
+       "chance": ("num", 0.0, 1.0, 0.28), "skip_head": ("bool", False)}
 
 
 @register("hold", "glyph_pick", _GP)
@@ -1510,10 +1510,17 @@ def glyph_pick(ctx, P):
             return out
         cyc = int(math.floor(t / per))
         u = (t - cyc * per) / per
-        target = hh(seed, cyc, 111) % n
+        cand = geo.order
+        if P["skip_head"]:
+            # 各段の最初の字は選ばない（行の頭の字は回らない・大きくならない＝頭の字の足と左の縁が動かない）。候補が無ければ見返さない
+            heads = {L["js"][0] for L in geo.lines if L["js"]}
+            cand = [i for i in geo.order if i not in heads]
+            if not cand:
+                return out
+        target = hh(seed, cyc, 111) % len(cand)
         q = in_out_sine(u / 0.6) if u < 0.6 else 1.0 if u < 0.85 else 1 - out_expo((u - 0.85) / 0.15)
         dirn = 1 if hh(seed, cyc, 112) & 1 else -1
-        i = geo.order[target]
+        i = cand[target]
         _gs(out, i, rot=dirn * 22 * q * k, s=1 + 0.12 * q * k, dy=-geo.em[i] * 0.04 * q * k)
     else:   # lag：一字だけ揺れが遅れる
         k = amt * 1.0
