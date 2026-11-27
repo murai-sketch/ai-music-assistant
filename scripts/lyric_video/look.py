@@ -527,7 +527,7 @@ def parse_line_keys(keys, n_lines):
     return out
 
 
-SAFE_AREA_KEYS = {"left", "right", "top", "bottom", "corner"}
+SAFE_AREA_KEYS = {"left", "right", "top", "bottom", "corner", "enter"}
 
 
 def hold_grid_for(grid, beat):
@@ -560,6 +560,16 @@ def _validate_safe_area(sa):
             raise LookError(f"direction: safe_area.{k} は 0 以上の有限の数値で書いてください（NaN・inf は不可）")
     if sa["left"] + sa["right"] >= 1080 or sa["top"] >= sa["bottom"] or sa["bottom"] > 1920:
         raise LookError("direction: safe_area の枠が画面（1080×1920）に収まらないか、空です（left＋right＜1080、top＜bottom≦1920）")
+    en = sa.get("enter")
+    if en is not None:
+        # 入りの間（W6 の入りを持つ行の、字が見え始めてから入りの最後のコマの前まで）だけ、左右と右下の角を画面の内側（x 0〜1080）まで許す。上下・読む間・送った行の写しは今の枠のまま。書かない曲は今と同じ
+        if not isinstance(en, dict) or set(en) != {"sides", "offscreen"}:
+            raise LookError('direction: safe_area.enter は {"sides": "screen", "offscreen": [入りの名前…]} の形で書いてください（2つとも必須）')
+        if en["sides"] != "screen":
+            raise LookError('direction: safe_area.enter.sides は "screen"（入りの間は左右と右下の角を画面の内側まで許す）だけです')
+        off = en["offscreen"]
+        if not isinstance(off, list) or len(set(map(str, off))) != len(off) or any(not isinstance(n_, str) or not _is_w6_enter(n_) for n_ in off):
+            raise LookError("direction: safe_area.enter.offscreen は、入りの間に画面の外へ出てよい W6 の入り（登録表の enter の意匠の名前）の重ならない配列で書いてください")
     c = sa.get("corner")
     if c is not None:
         if not isinstance(c, dict) or set(c) != {"y_from", "x_max"} or any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) for v in c.values()):

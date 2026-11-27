@@ -4238,7 +4238,7 @@ class KineticRenderer:
                             raise LookError(f"行{c['index']}・段{r + 1}：W6 の入り {name} の頭の戻りを測れません（{tag}で{v}）。"
                                             f"頭の字が入りの最後のコマで描かれていない入りは、行の頭の固定と一緒に書けません")
                     pa, pb = self._screen_point(t0, a), self._screen_point(t1, b)
-                    d = pa[0] - pb[0] if kind == "x" else pa[1] - pb[1]
+                    d = float(pa[0] - pb[0] if kind == "x" else pa[1] - pb[1])
                     if kind == "x":
                         wx = max(wx, abs(d))
                     else:
@@ -4262,6 +4262,7 @@ class KineticRenderer:
         if not sa or not self._strict:
             return
         W, H = VIDEO_SIZE
+        en_spec = sa.get("enter")
         for j, (c, o) in enumerate(zip(self.plan, self.cuts)):
             if not o.glyphs or c.get("scene"):
                 continue          # scene の行は語ごとに行列で描く（自分の置き場）。読み字の安全域は、デモ・測定が描いた外接矩形で見る（_Cut の字の置き方を通らない）
@@ -4271,6 +4272,13 @@ class KineticRenderer:
                 a, b = self._scan_range
                 k0, k1 = max(k0, int(math.floor(a * FPS)) - 1), min(k1, int(math.ceil(b * FPS)) + 1)
             seen = 0
+            k_enter = self._enter_last_frame(j) if en_spec else None      # 入りの最後のコマ（読む間に入れる）。direction に safe_area.enter があり W6 の入りを持つ行だけ
+            sa_enter = None
+            if k_enter is not None:
+                # 入りの間：上下は今の枠、左右と右下の角は画面の内側（0〜1080）まで。offscreen の入りは左右・右下の角を見ない（画面の外も許す）
+                wide = -1e9 if o.mot.names[0] in en_spec["offscreen"] else 0.0
+                sa_enter = {k_: v_ for k_, v_ in sa.items() if k_ not in ("enter", "corner")}
+                sa_enter["left"] = sa_enter["right"] = wide
             for k in range(k0, k1 + 1):
                 t = k / FPS
                 if j not in self._active(t):
@@ -4291,9 +4299,12 @@ class KineticRenderer:
                 y0 = H / 2 + z * (min(b_[1] for b_ in boxes) - H / 2) + sy
                 y1 = H / 2 + z * (max(b_[3] for b_ in boxes) - H / 2) + sy
                 x0, y0, x1, y1 = self._deco_box(t, (x0, y0, x1, y1))      # 増補のカメラの姿勢（S2-K1）
-                over = _safe_area_over(sa, x0, y0, x1, y1)
+                in_enter = k_enter is not None and k < k_enter
+                over = _safe_area_over(sa_enter if in_enter else sa, x0, y0, x1, y1)
                 if over:
-                    raise LookError(f"行{c['index']}・{t:.2f}秒：読み字が安全域（safe_area）からはみ出します（{'、'.join(over)}）。"
+                    phase = (f"（入りの間。入りの最後のコマは {k_enter / FPS:.3f}秒・{o.mot.names[0]}）" if in_enter else
+                             (f"（読む間。入りの最後のコマ {k_enter / FPS:.3f}秒から）" if k_enter is not None else ""))
+                    raise LookError(f"行{c['index']}・{t:.2f}秒：読み字が安全域（safe_area）からはみ出します（{'、'.join(over)}）{phase}。"
                                     f"text_y・大きさ・carry・構図を見直してください。黙って縮めず止めました{self._align_hint(o)}")
         for j, recs in sorted(self._up_of.items()):
             # 送った行の写し（page.axis: "up"）：描く区間（歌っている行の入りのコマ〜消す時刻）の全フレームで、写しの外接矩形（動かない）を同じ式で検査する
