@@ -4057,6 +4057,28 @@ class KineticRenderer:
             if j and c.get("align_to_prev") and self.shown_until[j - 1] < c["start"] - 1e-6:
                 self.look_notes.append(f"行{c['index']}：前の行はこの行の開始までに消えています（そろえは入れ替わりでは見えない。前の行の表示を開始まで残すには前の行の tail 等）")
 
+    def _enter_last_frame(self, j):
+        """行 j（0 始まり）の W6 の入りの結果がまだ当たっている最後の 30fps のコマの番号（W6 の入りが無い行は None）。
+        Runtime.outs が「p = tl / 入りの長さ < 1」のときだけ入りを結果に入れるので、そのコマの時刻を Runtime.outs そのものに問い合わせて決める（長さの計算を写さない）。
+        次のコマからは入りの結果が外れる。C1（_check_head_settle）と安全域の入りの間／読む間の境目（_check_safe_area）が、この関数だけを読む。
+        このコマは「読む間」に入れる（入りの間＝このコマの前まで）"""
+        o = self.cuts[j]
+        mot = o.mot
+        if mot is None or not mot.names[0]:
+            return None
+        c = self.plan[j]
+        dur = c["end"] - c["start"]
+        li = mot.lens(dur)[0]
+        if li <= 0:
+            return None
+        has_enter = lambda k_: any(ph == "enter" for ph, _n, _o in mot.outs(k_ / FPS - c["start"], dur))
+        k = int(math.ceil((c["start"] + li) * FPS - 1e-9)) - 1
+        while k > 0 and not has_enter(k):
+            k -= 1
+        while has_enter(k + 1):
+            k += 1
+        return k if has_enter(k) else None
+
     def _deco_box(self, t, box):
         """検査用：旧来のカメラを当てた後の画面の箱（x0,y0,x1,y1）に、増補のカメラ（_deco_pose）の姿勢を当てた外接を返す。増補のカメラが無ければそのまま（S2-K1）"""
         if not self._has_deco_cam:
