@@ -622,6 +622,12 @@ def pose_inverse(pose, size=VIDEO_SIZE):
     return np.linalg.inv(M)
 
 
+def pose_forward(pose, size=VIDEO_SIZE):
+    """姿勢の順変換（元の座標 → 出力の座標）の 3×3 行列。pose_inverse の逆行列（cover の寄りも含む）"""
+    import numpy as np
+    return np.linalg.inv(pose_inverse(pose, size))
+
+
 def apply_fx(name, frame, strength, t, t0, fonts, fg, bg, accent):
     """画面効果を frame（PIL RGB。完成した 1 枚）にかけた画を返す。strength＝区間の出入りの強さ（0〜1）、t0＝区間の始まり"""
     _load_principles()

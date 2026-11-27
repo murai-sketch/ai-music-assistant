@@ -3871,6 +3871,7 @@ class KineticRenderer:
             plan = [c for c in plan if not c.get("hidden")]
             plan = self._extend_last_cut(plan, duration)   # 差し替えは starts・shot_span・find_interludes・_Cut の生成より前
         self.plan = plan
+        self._has_deco_cam = any(kinetic_deco.is_deco("cam", c.get("camera")) for c in plan)     # 増補のカメラを持つ行がある（検査の箱に姿勢を入れる。S2-K1）
         self.pos_of_line = {c["index"]: j for j, c in enumerate(plan)}
         if self.themed and not all(c.get("font_role") for c in plan):
             raise RuntimeError("テーマを使うのに、役（font_role）の無いカットがあります。kinetic_plan.json を作り直してください（--replan）")
@@ -4051,6 +4052,17 @@ class KineticRenderer:
             if j and c.get("align_to_prev") and self.shown_until[j - 1] < c["start"] - 1e-6:
                 self.look_notes.append(f"行{c['index']}：前の行はこの行の開始までに消えています（そろえは入れ替わりでは見えない。前の行の表示を開始まで残すには前の行の tail 等）")
 
+    def _deco_box(self, t, box):
+        """検査用：旧来のカメラを当てた後の画面の箱（x0,y0,x1,y1）に、増補のカメラ（_deco_pose）の姿勢を当てた外接を返す。増補のカメラが無ければそのまま（S2-K1）"""
+        if not self._has_deco_cam:
+            return box
+        pose = self._deco_pose(t, self._active(t), fill=(0, 0, 0))       # 検査は色を使わない（背景色の計算は __init__ の途中で呼べない）
+        if pose is None:
+            return box
+        M = kinetic_deco.pose_forward(pose)
+        pts = [M @ np.array([x, y, 1.0]) for x in (box[0], box[2]) for y in (box[1], box[3])]
+        return (min(p_[0] for p_ in pts), min(p_[1] for p_ in pts), max(p_[0] for p_ in pts), max(p_[1] for p_ in pts))
+
     def _check_safe_area(self):
         """検査（止める）：direction の safe_area（暫定の枠。値は direction に書く）に、全フレーム（30fps）で、読み字の外接矩形（carry の移動・
         踏み込みの沈み・字ごとの入りの動き・画面の寄り（カメラ）を当てた後の位置）が入ること。入りの最初の2フレーム（字が見え始めてから2枚）は除く。
@@ -4089,6 +4101,7 @@ class KineticRenderer:
                 x1 = W / 2 + z * (max(b_[2] for b_ in boxes) - W / 2) + sx
                 y0 = H / 2 + z * (min(b_[1] for b_ in boxes) - H / 2) + sy
                 y1 = H / 2 + z * (max(b_[3] for b_ in boxes) - H / 2) + sy
+                x0, y0, x1, y1 = self._deco_box(t, (x0, y0, x1, y1))      # 増補のカメラの姿勢（S2-K1）
                 over = _safe_area_over(sa, x0, y0, x1, y1)
                 if over:
                     raise LookError(f"行{c['index']}・{t:.2f}秒：読み字が安全域（safe_area）からはみ出します（{'、'.join(over)}）。"
@@ -4115,6 +4128,7 @@ class KineticRenderer:
                     x1 = W / 2 + z * (max(b_[2] for b_ in boxes) - W / 2) + sx
                     y0 = H / 2 + z * (min(b_[1] for b_ in boxes) - H / 2) + sy
                     y1 = H / 2 + z * (max(b_[3] for b_ in boxes) - H / 2) + sy
+                    x0, y0, x1, y1 = self._deco_box(t, (x0, y0, x1, y1))      # 増補のカメラの姿勢（S2-K1）
                     over = _safe_area_over(sa, x0, y0, x1, y1)
                     if over:
                         raise LookError(f"行{self.plan[rec['p']]['index']}の送った行（歌っているのは行{self.plan[j]['index']}・{t:.2f}秒）：安全域（safe_area）からはみ出します（{'、'.join(over)}）。"
@@ -6716,12 +6730,12 @@ class KineticRenderer:
             frame = frame.transform(VIDEO_SIZE, Image.AFFINE, (a, 0, c0, 0, a, f0), resample=Image.BILINEAR)
         return frame
 
-    def _deco_pose(self, t, active):
+    def _deco_pose(self, t, active, fill=None):
         """増補のカメラ（画面全体）の姿勢。今描いているカットのうち、camera に増補の名前を持つ最後のカット。無ければ None"""
         for j in reversed(active):
             c = self.plan[j]
             if kinetic_deco.is_deco("cam", c.get("camera")):
-                return kinetic_deco.cam_pose(c["camera"], c, max(t - c["start"], 0.0), max(c["end"] - c["start"], 0.1), bg=self._deco_bg(j, t))
+                return kinetic_deco.cam_pose(c["camera"], c, max(t - c["start"], 0.0), max(c["end"] - c["start"], 0.1), bg=fill if fill is not None else self._deco_bg(j, t))
         return None
 
 
