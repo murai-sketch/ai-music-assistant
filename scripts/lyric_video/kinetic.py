@@ -3989,6 +3989,7 @@ class KineticRenderer:
             self._setup_page()
             self._setup_soak()
             self._check_head_settle()
+            self._check_head_read()
             self._check_safe_area()
             self._check_up_overlap()
             self._check_rule_in()
@@ -4265,6 +4266,64 @@ class KineticRenderer:
         if self.head_settle_log:
             self.look_notes.append("入りの最後のコマの頭のずれ（C1。x＝各段の頭のインク左端〈ベースラインの高さ〉・y＝1段目のベースライン、最大）："
                                    + "、".join(f"行{n} {nm} x {dx_:.2f}px y {dy_:.2f}px" for n, (nm, _t, dx_, dy_) in sorted(self.head_settle_log.items())))
+
+    def _check_head_read(self):
+        """検査（止める）S2-K3：C1 と同じ範囲の行（text_left・text_top を持ち W6 の入りを持つ）で、読む間（入りの最後のコマ〜退場の始まり。退場が無ければ表示の終わり）の全コマに、
+        カメラ込みの行の頭（C1 と同じ点：各段の頭の字のベースラインの高さのインクの左端 x、1段目のベースライン y）が、同じコマのカメラ無しの位置から HEAD_SETTLE_PX を越えて離れていないこと。
+        頭の字が描かれていないコマは測れないので飛ばす。字の無い区間（後奏など）は行が描かれないので対象外。結果は self.head_read_log[行] = (入りの名前, 最大の x のずれ, 最大の y のずれ)"""
+        from look import LookError
+
+        self.head_read_log = {}
+        if not self._strict:
+            return
+        for j, (c, o) in enumerate(zip(self.plan, self.cuts)):
+            if (c.get("text_left") is None and c.get("text_top") is None) or not o.glyphs or c.get("scene"):
+                continue
+            k_in = self._enter_last_frame(j)
+            if k_in is None:
+                continue
+            name = o.mot.names[0]
+            dur = c["end"] - c["start"]
+            geo = o.mot.geo()
+            pts = []
+            for r, line in enumerate(geo.lines):
+                gi = next((i for i in line["js"] if not geo.u[i].isspace()), None)
+                if gi is None:
+                    continue
+                g = o.glyphs[gi]
+                if g.get("foot_dy") is None:
+                    continue          # C1（_check_head_settle）が先に止めている
+                col, ry = self._head_ink(o, g)
+                w, h = g["img"].size
+                pts.append((r, g, [("x", (col - w / 2, ry))] + ([("y", (col - w / 2, g["foot_dy"]))] if r == 0 else [])))
+            wx = wy = 0.0
+            k1 = int(math.ceil(self.shown_until[j] * FPS - 1e-9))
+            for k in range(k_in, k1 + 1):
+                t = k / FPS
+                if j not in self._active(t):
+                    break
+                tl = self._cut_time(j, t) - c["start"]
+                if k > k_in and any(ph == "exit" for ph, _n, _o in o.mot.outs(tl, dur)):
+                    break          # 退場の始まり
+                for r, g, locs in pts:
+                    for kind, loc in locs:
+                        a = self._head_screen(j, g, loc, t)
+                        if isinstance(a, str):
+                            continue
+                        pb = self._screen_point(t, a)
+                        d = float(pb[0] - a[0] if kind == "x" else pb[1] - a[1])
+                        if kind == "x":
+                            wx = max(wx, abs(d))
+                        else:
+                            wy = max(wy, abs(d))
+                        if abs(d) > HEAD_SETTLE_PX + 1e-6:
+                            raise LookError(f"行{c['index']}・段{r + 1}：読む間（{k_in / FPS:.3f}秒〜）の{t:.3f}秒に、カメラを含めた行の頭が、カメラ無しの位置から離れています"
+                                            f"（{'ベースラインの高さのインクの左端 x' if kind == 'x' else '1段目のベースライン y'} が {d:+.1f}px。許すのは ±{HEAD_SETTLE_PX:g}px。W6 の入り {name}）。"
+                                            f"読む間は行の頭を画面の上で固定します。読む間に寄り続けるカメラ・残る寄りは使えません（入りの後に恒等へ戻る settle 版にしてください）")
+            self.head_read_log[c["index"]] = (name, wx, wy)
+        if self.head_read_log:
+            self.look_notes.append("読む間のカメラ込みの頭のずれ（S2-K3。最大）："
+                                   + "、".join(f"行{n} {nm} x {dx_:.2f}px y {dy_:.2f}px" for n, (nm, dx_, dy_) in sorted(self.head_read_log.items())))
 
     @staticmethod
     def _sa_enter_box(sa, wide):
