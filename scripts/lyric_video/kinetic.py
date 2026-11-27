@@ -4228,6 +4228,10 @@ class KineticRenderer:
                 top_c = top_j - gap - h_c
                 cd = dict(cp, max_px=sent_px, min_px=sent_px, text_top=top_c)
                 cd.pop("text_baseline", None)
+                # 送った行は動かさずに残す（U7）：写しから保持（名前・振れ幅・周波数・拍の格子）を外し、保持の姿勢で凍らせない（G3）。保持を書かない行は変わらない
+                cd["hold"] = None
+                for hk_ in ("hold_amp", "hold_hz", "hold_grid"):
+                    cd.pop(hk_, None)
                 if not sent_accent:
                     cd["accent_mode"] = "none"
                     cd.pop("accent_rows", None)
