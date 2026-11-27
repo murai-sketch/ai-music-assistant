@@ -492,6 +492,52 @@ def _draw_overlay(frame, o, outs, tl):
     frame.paste(layer, (x0, y0), layer)
 
 
+def draw_shadow(o, frame, tl, dur, sprites, dim):
+    """W6 の行の字の影（treat の shadow）：字と同じ横伸縮・斜め・窓・丸めで描く（字だけ動いて影が置いていかれない）。
+    色の差し替え・縁取りは影に当てない（影は影の色）。字の差し替え・小片は影には反映しない（元の字の影のまま）"""
+    rt = o.mot
+    outs = rt.outs(tl, dur)
+    windows = [out.window for _ph, _nm, out in outs if out.window is not None]
+    ax, ay = o.anchor
+    base_angle = o.base_angle
+    for gi, g in enumerate(o.glyphs):
+        dx, dy, scale, angle, alpha, ct, cr = o.glyph_state(g, tl, dur)
+        alpha *= dim
+        if alpha <= 0.02:
+            continue
+        ex = rt.extras(gi, outs)
+        sx = sy = 1.0
+        skew = 0.0
+        clipx = clipy = None
+        if ex is not None:
+            sx, sy, skew = ex["sx"], ex["sy"], ex["skew"]
+            clipx, clipy = ex["clipx"], ex["clipy"]
+        gcx, gcy = o.glyph_center(g, scale, dx, dy)
+        im = motion_image(sprites, o._treat_shadow_key(g), o._treat_shadow_img(g), sx * scale, sy * scale, skew,
+                          base_angle + angle + g["angle"], alpha, clipx, clipy, ct, cr, None, False, (0, 0, 0))
+        if im is None:
+            continue
+        px, py = int(gcx - im.size[0] / 2), int(gcy - im.size[1] / 2)
+        for axis, lo, hi in windows:
+            if axis == "x":
+                a0, a1 = int(round(ax + lo)), int(round(ax + hi))
+                c0, c1 = max(a0 - px, 0), min(a1 - px, im.size[0])
+                if c1 <= c0:
+                    im = None
+                    break
+                im = _crop_keep(im, (c0, 0, c1, im.size[1]))
+            else:
+                a0, a1 = int(round(ay + lo)), int(round(ay + hi))
+                c0, c1 = max(a0 - py, 0), min(a1 - py, im.size[1])
+                if c1 <= c0:
+                    im = None
+                    break
+                im = _crop_keep(im, (0, c0, im.size[0], c1))
+        if im is None:
+            continue
+        frame.paste(im, (px, py), im)
+
+
 def draw_motion(o, frame, tl, dur, sprites, dim, alpha_step):
     """W6 の動きを持つカットの字を描く。戻り値なし（frame に貼る）"""
     rt = o.mot
