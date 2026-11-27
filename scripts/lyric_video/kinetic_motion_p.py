@@ -681,7 +681,7 @@ def window_out(ctx, P):
 
 # --- retype：打ち込む。1字を打ち間違え、消して打ち直す ------------------------------------------------
 
-_RETYPE = {"mistype": ("bool", True), "cursor": ("bool", True)}
+_RETYPE = {"mistype": ("bool", True), "cursor": ("bool", True), "head_start": ("bool", False)}
 _WRONG = "あいうえおかきくけこさしすせそたちつてと"
 
 
@@ -690,14 +690,18 @@ def retype(ctx, P):
     geo, out, n = ctx.geo, ctx.new(), ctx.geo.n
     p = ctx.p
     if n <= 1:
-        if p < 0.35 and n:
+        if p < 0.35 and n and not P["head_start"]:
             out.g[0] = HIDE
         return out
     wi = -1
     if n >= 3 and P["mistype"]:
         wi = 1 + hh(ctx.seed, 31) % (n - 1)         # 読む順の位置
     S = n + (2 if wi >= 0 else 0)
-    k = int(math.floor(clamp(p) * (S + 0.999)))
+    if P["head_start"]:
+        # 頭出し：1字目を p=0 のコマから出し、残りの字を残りの長さに均等に打つ（今の版は p=0 で字が 0）
+        k = 1 + int(math.floor(clamp(p) * (S - 1 + 0.999)))
+    else:
+        k = int(math.floor(clamp(p) * (S + 0.999)))
     wrong = False
     if wi < 0 or k <= wi:
         shown = min(n, k)
@@ -824,7 +828,8 @@ def sched_out(ctx, P):
 # --- item_glitch：行まるごとの荒い動き（飛び出し・鏡文字・垂直同期のずれ・明滅して消える・ジャンプカット） ---------
 
 _GL_E = {"mode": ("choice", ["jump_scare", "mirror_snap", "v_hold"], "jump_scare"), "at": ("num", 0.2, 0.9, 0.62), "rolls": ("num", 0.5, 6.0, 2.6),
-         "pad_em": ("num", 0.0, 0.6, 0.25), "jitter_em": ("num", 0.0, 0.3, 0.12)}
+         "pad_em": ("num", 0.0, 0.6, 0.25), "jitter_em": ("num", 0.0, 0.3, 0.12),
+         "snap_back": ("num", 0.0, 4.0, 2.2)}
 _GL_X = {"mode": ("choice", ["flicker_die", "jump_cut"], "flicker_die"), "flip_chance": ("num", 0.0, 0.6, 0.22)}
 
 
@@ -852,7 +857,7 @@ def glitch_in(ctx, P):
         if 0.55 <= p < 0.72:
             s = -1.0 if rr(seed, st, 7) < 0.5 else 0.25
         elif p >= 0.72:
-            s = lerp(-0.2, 1, out_back((p - 0.72) / 0.28, 2.2))
+            s = lerp(-0.2, 1, out_back((p - 0.72) / 0.28, P["snap_back"]))
         it.a = min(1.0, p / 0.18)
         if p < 0.55:
             it.rot = math.sin(p * 30) * 1.5

@@ -1,0 +1,20 @@
+{
+ "principle": "retype",
+ "name": "retype_nocursor_nomistype_head",
+ "label": "打ち（カーソルなし・打ち間違えなし・頭出し）",
+ "note": "retype_nocursor_nomistype の1字目を入りの頭のコマ（p=0）から出す。残りの字は残りの長さに均等（動き §14-2、T78 段2 S2-P1a。行1〜4）",
+ "phase": "enter",
+ "dur": {
+  "k": 0.55,
+  "min": 0.45,
+  "max": 1.5,
+  "per_glyph": 0.1,
+  "base": 0.4
+ },
+ "min_cut": 1.0,
+ "params": {
+  "mistype": false,
+  "cursor": false,
+  "head_start": true
+ }
+}

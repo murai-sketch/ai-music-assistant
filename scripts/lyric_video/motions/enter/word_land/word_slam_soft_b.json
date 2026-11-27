@@ -1,0 +1,21 @@
+{
+ "principle": "word_land",
+ "name": "word_slam_soft_b",
+ "label": "語ごとスラム（衝撃を小さく）組 11＝23＝33（字 81px）",
+ "note": "word_slam の knock を 0.09 から 0.07 に。行11・23・33用（動き §14-2。名前は仮、監督に返して決める。T78 段2 S2-P1a）",
+ "phase": "enter",
+ "dur": {
+  "k": 0.45,
+  "min": 0.32,
+  "max": 1.0
+ },
+ "min_cut": 0.5,
+ "params": {
+  "mode": "slam",
+  "spread": 0.62,
+  "s_from": 3.1,
+  "rot_from": 7,
+  "alpha_k": 7,
+  "knock": 0.07
+ }
+}
