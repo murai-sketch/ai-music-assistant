@@ -57,6 +57,9 @@ def excluded():
     for dn in kinetic_treat.design_names("warp"):
         out[("treat_design", f"warp/{dn}")] = _WARP_WHY
     out[("treat_design", "mark/bouten")] = "傍点は karaoke の入りの行（direction の曲だけ）に掛かる。自動の曲には karaoke の行が無い"
+    # 重ね打ち（同じ字をわずかにずらして打ち重ねる）。字の大きさに比例したずらし量で、白地・色紙の上での見え方と小さな字での穴の潰れが自動の曲では未検証。direction で名指しして使う
+    for n in ("overprint_diag", "overprint_down"):
+        out[("treat_design", f"shadow/{n}")] = "重ね打ち。字の大きさに合わせたずらし量で、自動の曲の行（背景・字の大きさが未知）での穴の潰れ・見え方が未検証。direction の treat で名指しして使う"
     # W6（入り・保持・退場の増補。kinetic_motion）は気分のタグを付けていない（kinetic_parts の tags は空）ので、enabled_techniques は選ばない。理由を残す
     import kinetic_motion
     for ph in ("enter", "hold", "exit"):

@@ -1,0 +1,19 @@
+{
+ "principle": "retype",
+ "name": "retype_nocursor",
+ "label": "打ち直し（カーソルなし）",
+ "note": "1字を打ち間違えて消し、打ち直す。カーソルは描かない（T78 関門② 入4）",
+ "phase": "enter",
+ "dur": {
+  "k": 0.55,
+  "min": 0.45,
+  "max": 1.5,
+  "per_glyph": 0.1,
+  "base": 0.4
+ },
+ "min_cut": 1.0,
+ "params": {
+  "mistype": true,
+  "cursor": false
+ }
+}

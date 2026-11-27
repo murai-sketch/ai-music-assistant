@@ -1,0 +1,19 @@
+{
+ "principle": "shadow",
+ "name": "overprint_down",
+ "label": "重ね打ち（下へだけ）",
+ "note": "同じ字をわずかに下へだけずらして打ち重ねる。stack・1段・ぼけ無し・色＝字の色。ずらし量は字の大きさに比例（最小 2px）。direction で名指ししたときだけ使う（自動の割り当ては拾わない。kinetic_auto.excluded）",
+ "scope": "line",
+ "white_ok": true,
+ "cost": "draw",
+ "vertical": "same",
+ "mode": "stack",
+ "steps": 1,
+ "dx": 0,
+ "dy": 1,
+ "step_px": "size*0.025",
+ "step_min": 2,
+ "blur": 0,
+ "color": "text",
+ "alpha": 1.0
+}
