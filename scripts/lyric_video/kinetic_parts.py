@@ -43,7 +43,7 @@ direction の名前の検査（入り・構図・保持・退場・装飾・行�
 この波では表に入れないもの（先送りの記録。落としたのではない）：
   - 行の項目のうち、値や指定で、名前を持つ仕掛けではないもの（voice・tail・end・role・palette・accent・max_px・tracking・impact・land・karaoke_land・solo・
     break_after・min_px・max_col_chars・ink・text_y・carry の指定値・accent_rows・row_roles・row_lengths・clear_cap・karaoke_cap・hidden・bouten・karaoke_at・
-    col_lengths・hold_amp・hold_hz・row_words・text_left・text_top・row_reveal・turn・turn_head）。counter も行の項目と曲全体の項目の両方にあるので、定義が決まるまで入れない
+    col_lengths・hold_amp・hold_hz・hold_beat・hold_grid・row_words・text_left・text_top・row_reveal・turn・turn_head）。counter も行の項目と曲全体の項目の両方にあるので、定義が決まるまで入れない
   - direction の最上位のうち、配色・時間・声の指定（voices・look・key_word・bg_transitions・impacts・slam_voice・karaoke・counter・interludes・vertical・safe_area・latin_row_chars）。
     interludes の kind は fx 群（間奏の効果）の名前を使う。points の kind は points 群
   - 送りの group の指定値（keep・dims・fade・shift_sec・out・readable・lines）

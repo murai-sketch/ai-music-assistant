@@ -1257,12 +1257,24 @@ def fold(ctx, P):
 
 # 保持の拍の格子（direction の hold_grid・行の hold_beat）を読む意匠：原理 → 拍を読む mode。look の検査はここを呼ぶ（表は1か所）。
 # ここに無い mode は拍を使わない（hold_beat を書いても効かない）ので、書けないことにする
-BEAT_READING_MODES = {"word_motion": ("pulse", "lean"), "line_motion": ("tick", "track"), "glyph_pick": ("key_pulse", "read_cursor")}
+# 位相を読む（格子の拍の頭・何拍目かを使う）＝hold_beat は "1"・"P0"・"P1"。速さだけを読む（拍の長さだけ。位相はカットの頭から数える）＝hold_beat は "1" だけ
+BEAT_PHASE_MODES = {"word_motion": ("pulse", "lean"), "line_motion": ("tick",), "glyph_pick": ("key_pulse",)}
+BEAT_SPEED_MODES = {"line_motion": ("track",), "glyph_pick": ("read_cursor",)}
+
+
+def beat_reading(principle, params):
+    """保持の意匠（原理と引数）が拍をどう読むか："phase"（位相を読む）／"speed"（速さだけ）／None（読まない）"""
+    m = (params or {}).get("mode")
+    if m in BEAT_PHASE_MODES.get(principle, ()):
+        return "phase"
+    if m in BEAT_SPEED_MODES.get(principle, ()):
+        return "speed"
+    return None
 
 
 def reads_beat(principle, params):
-    """保持の意匠（原理と引数）が拍を読むか"""
-    return (params or {}).get("mode") in BEAT_READING_MODES.get(principle, ())
+    """保持の意匠（原理と引数）が拍を読むか（位相でも速さだけでも）"""
+    return beat_reading(principle, params) is not None
 
 
 _WM = {"mode": ("choice", ["pulse", "rock", "ride", "lean", "breath"], "pulse"), "amp": ("num", 0.0, 4.0, 1.0), "per": ("num", 0.2, 2.0, 0.52),

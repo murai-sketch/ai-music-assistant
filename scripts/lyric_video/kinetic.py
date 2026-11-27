@@ -886,7 +886,7 @@ def plan_to_markdown(plan, header=None):
     sung = any("sung_end" in c for c in plan)
     voiced = any("voice" in c for c in plan)
     looked = any("font_role" in c for c in plan)
-    staged = any(k in c for c in plan for k in ("impact", "char_times", "karaoke_all_lit", "break_after", "marks", "counter", "solo", "vertical_typeset", "carry", "stack_group", "page_group", "row_lengths", "col_lengths", "hidden", "treat", "row_words", "row_roles", "row_reveal", "text_left", "text_top", "turn"))
+    staged = any(k in c for c in plan for k in ("impact", "char_times", "karaoke_all_lit", "break_after", "marks", "counter", "solo", "vertical_typeset", "carry", "stack_group", "page_group", "row_lengths", "col_lengths", "hidden", "treat", "row_words", "row_roles", "row_reveal", "text_left", "text_top", "turn", "hold_grid"))
     head = "| # | 時間 | 強さ | 構図 | 動き | 背景 | カメラ | 装飾 | 質感 | 保持 | 退場 | フラッシュ | 背景処理 | 下敷き | 切替 |"
     rule = "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"
     if voiced:
@@ -954,6 +954,9 @@ def plan_to_markdown(plan, header=None):
                 bits.append("段の役 " + ",".join(f"段{k}:{v}" for k, v in sorted(c["row_roles"].items(), key=lambda kv: int(kv[0]))))
             if c.get("text_left") is not None or c.get("text_top") is not None:
                 bits.append("位置 " + " ".join(f"{k}={c[k]:g}px" for k in ("text_left", "text_top") if c.get(k) is not None))
+            if c.get("hold_grid"):
+                hg_ = c["hold_grid"]
+                bits.append(f"保持の拍の格子 {c.get('hold_beat_label', '')} 周期{hg_['period']:g}秒 t0={hg_['t0']:g}秒")
             if c.get("turn"):
                 bits.append(f"倒す {c['turn']} 頭y={c['turn_head']:g}px")
             if c.get("row_reveal"):
@@ -6969,6 +6972,7 @@ def apply_direction(plan, direction, vdefaults, alignment=None, words=None, use_
         c.pop("layout_design", None)       # 構図の原理の意匠（書いた行だけプランに入れる）
         c.pop("scene", None)               # 動きつき構図・立体・紙の変形（書いた行だけプランに入れる）
         c.pop("treat", None)               # 字の加工の意匠（書いた行だけプランに入れる。PLAN_VERSION は上げない）
+        c.pop("hold_beat_label", None)
         c.pop("hold_grid", None)           # 保持の拍の格子（hold_beat を書いた行だけプランに入れる）
         c.update({"decor": None, "texture": None, "hold": None, "exit": None, "under": None, "bgfx": None,
                   "wipe": "straight", "emphasis": False, "koma": 0, "flash": False,
@@ -7020,6 +7024,7 @@ def apply_direction(plan, direction, vdefaults, alignment=None, words=None, use_
                     c[hk] = float(it[hk])      # 書いた行だけプランに入れる（書かない曲のプランは今までと同じ）
             if it.get("hold_beat") is not None:
                 c["hold_grid"] = look.hold_grid_for(direction["hold_grid"], it["hold_beat"])     # 保持の拍の格子（"1"＝毎拍、"P0"・"P1"＝2拍に1回。畳んだ値。書いた行だけ）
+                c["hold_beat_label"] = it["hold_beat"]     # プランの表に出す印（"1"・"P0"・"P1"）
             if it["hold"] == CARRY:
                 c["carry"] = json.loads(json.dumps(it["carry"]))      # 書き込み先（プラン）と direction を共有しない
         if it.get("soak") is not None:

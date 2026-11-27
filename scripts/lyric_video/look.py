@@ -1126,6 +1126,8 @@ def validate_direction(direction, n_lines, vdefaults, theme=None):
             d_ = km_.load_design("hold", item["hold"])
             if not kmp_.reads_beat(d_["principle"], d_["params"]):
                 raise LookError(f"direction: 行{n} の保持 '{item['hold']}' は拍を読まないので hold_beat は書けません（効かない組み合わせは止める）")
+            if kmp_.beat_reading(d_["principle"], d_["params"]) == "speed" and hb_ != "1":
+                raise LookError(f"direction: 行{n} の保持 '{item['hold']}' は拍の速さだけを読み、位相を読まないので hold_beat は \"1\" しか書けません（P0・P1 は画が同じになり効かない）")
         if item.get("soak") is not None:
             _check_soak(item["soak"], f"行{n}")
             if theme is None:
