@@ -300,6 +300,9 @@ def _script(ch):
     return "other"
 
 
+HEAD_SETTLE_PX = 1.0       # C1：W6 の入りの最後のコマで、各段の頭のインクの左端（ベースラインの高さ）と1段目のベースラインが、次のコマ（入りの結果が外れた姿）から離れてよい最大（px）。監督の定め。direction には書かせない
+
+
 def _safe_area_over(sa, x0, y0, x1, y1):
     """安全域（direction の safe_area）からのはみ出しの一覧（文の断片。空なら入っている）。読み字（歌っている行・送った行の写し）の外接矩形 (x0, y0, x1, y1) を
     左・右・上・下・右下の角の5つの条件で見る。KineticRenderer._check_safe_area が、歌っている行と送った行の写しの両方でこの1つを呼ぶ"""
@@ -2541,41 +2544,55 @@ class _Cut:
             m = self._gi_map = {id(x): i for i, x in enumerate(self.glyphs)}
         return m[id(g)]
 
-    def _piece_box(self, g, ex, gcx, gcy, scale, tr, alpha):
-        """小片に割った字の外接（描く側 _piece_items と同じ位置の式）。None＝全部の小片が「そのまま」（字を丸ごと描く＝丸ごとの箱を使う）、False＝描く小片が無い"""
+    def _piece_cells(self, g, ex, gcx, gcy, scale, alpha):
+        """小片に割った字の、小片ごとの置き場（描く側 _piece_items と同じ位置の式）。[(r, geom)]：r は小片の動き（None＝描かない、"id"＝そのまま、タプル）、
+        geom＝(x0, x1, y0, y1, px_, py_, sx_, sy_, rot)（小片の画像の範囲、画面の中心、横縦の倍率、小片の回転〔度〕）。描く小片でなければ geom は None。_piece_box（箱）と _head_screen（頭の点）が使う"""
         nx, ny, fn = ex["pieces"]
         w, h = g["img"].size
         rad = math.radians(self.base_angle)
         ca, sa = math.cos(rad), math.sin(rad)
         sx, sy = ex["sx"], ex["sy"]
-        xs0 = ys0 = float("inf")
-        xs1 = ys1 = float("-inf")
-        all_id = True
+        res = []
         for pj in range(ny):
             for pi in range(nx):
                 r = fn((pi + 0.5) / nx - 0.5, (pj + 0.5) / ny - 0.5, pi, pj)
                 if r is None:
-                    all_id = False
+                    res.append((None, None))
                     continue
                 if r == "id":
                     dx = dy = rot = 0.0
                     psx = psy = pa = 1.0
                 else:
-                    all_id = False
                     dx, dy, rot, psx, psy, pa = r
                 x0, x1 = int(round(pi * w / nx)), int(round((pi + 1) * w / nx))
                 y0, y1 = int(round(pj * h / ny)), int(round((pj + 1) * h / ny))
                 if x1 <= x0 or y1 <= y0 or alpha * pa <= 0.02:
+                    res.append((r, None))
                     continue
                 lx, ly = (x0 + x1) / 2 - w / 2, (y0 + y1) / 2 - h / 2
                 px_ = gcx + (lx * scale * sx) * ca - (ly * scale * sy) * sa + dx * ca - dy * sa
                 py_ = gcy + (lx * scale * sx) * sa + (ly * scale * sy) * ca + dx * sa + dy * ca
-                pw, ph_ = (x1 - x0) * scale * sx * psx, (y1 - y0) * scale * sy * psy
-                t_ = tr - math.radians(rot)
-                bw = abs(pw * math.cos(t_)) + abs(ph_ * math.sin(t_))
-                bh = abs(pw * math.sin(t_)) + abs(ph_ * math.cos(t_))
-                xs0, ys0 = min(xs0, px_ - bw / 2), min(ys0, py_ - bh / 2)
-                xs1, ys1 = max(xs1, px_ + bw / 2), max(ys1, py_ + bh / 2)
+                res.append((r, (x0, x1, y0, y1, px_, py_, sx * psx, sy * psy, rot)))
+        return res
+
+    def _piece_box(self, g, ex, gcx, gcy, scale, tr, alpha):
+        """小片に割った字の外接（描く側 _piece_items と同じ位置の式）。None＝全部の小片が「そのまま」（字を丸ごと描く＝丸ごとの箱を使う）、False＝描く小片が無い"""
+        w, h = g["img"].size
+        xs0 = ys0 = float("inf")
+        xs1 = ys1 = float("-inf")
+        all_id = True
+        for r, geom in self._piece_cells(g, ex, gcx, gcy, scale, alpha):
+            if r is None or r != "id":
+                all_id = False
+            if geom is None:
+                continue
+            x0, x1, y0, y1, px_, py_, psx_, psy_, rot = geom
+            pw, ph_ = (x1 - x0) * scale * psx_, (y1 - y0) * scale * psy_
+            t_ = tr - math.radians(rot)
+            bw = abs(pw * math.cos(t_)) + abs(ph_ * math.sin(t_))
+            bh = abs(pw * math.sin(t_)) + abs(ph_ * math.cos(t_))
+            xs0, ys0 = min(xs0, px_ - bw / 2), min(ys0, py_ - bh / 2)
+            xs1, ys1 = max(xs1, px_ + bw / 2), max(ys1, py_ + bh / 2)
         if all_id:
             return None
         if xs1 < xs0:
@@ -3966,6 +3983,7 @@ class KineticRenderer:
             self._setup_stack()
             self._setup_page()
             self._setup_soak()
+            self._check_head_settle()
             self._check_safe_area()
             self._check_up_overlap()
             self._check_rule_in()
@@ -4089,6 +4107,150 @@ class KineticRenderer:
         M = kinetic_deco.pose_forward(pose)
         pts = [M @ np.array([x, y, 1.0]) for x in (box[0], box[2]) for y in (box[1], box[3])]
         return (min(p_[0] for p_ in pts), min(p_[1] for p_ in pts), max(p_[0] for p_ in pts), max(p_[1] for p_ in pts))
+
+    def _head_ink(self, o, g):
+        """字の画像の中の、ベースラインの高さでのインクの左端：(列, その行の中心の、画像の中心からの縦の距離)。列は α が 50% 以上の最初の列（画素の左の境界）。
+        ベースラインの1行上で見て、無ければ上へ字の大きさの 0.1 以内で最初にインクのある行。それも無ければ（引用符のようにベースラインの近くに無い字）画像全体の最初のインク列で、行は画像の中心（要確認：監督へ）"""
+        cache = self.__dict__.setdefault("_head_ink_cache", {})
+        key = id(g)
+        if key in cache:
+            return cache[key]
+        a = np.asarray(g["img"].getchannel("A"))
+        h, w = a.shape
+        yb = min(max(int(round(h / 2 + g["foot_dy"])) - 1, 0), h - 1)
+        em = float(g.get("gsize") or o.size)
+        res = None
+        for y in range(yb, max(yb - int(round(em * 0.1)), 0) - 1, -1):
+            cols = np.nonzero(a[y] >= 128)[0]
+            if len(cols):
+                res = (int(cols[0]), y + 0.5 - h / 2)
+                break
+        if res is None:
+            cols = np.nonzero((a >= 128).any(axis=0))[0]
+            res = (int(cols[0]) if len(cols) else 0, 0.0)
+        cache[key] = res
+        return res
+
+    def _head_screen(self, j, g, loc, t):
+        """検査用：行 j の字 g の画像の中の点 loc（画像の中心からの (x, y)・画像の px・y は下向き）が、時刻 t に画面のどこへ描かれるか（旧来のカメラと増補のカメラの後）。
+        字の位置・大きさ・回転は glyph_state（W6 の字ごとの動きと行まるごとの動きを畳んだもの。保持は入れない）、横伸縮・斜め・小片は Runtime.extras（保持は入れない）を、
+        描く側 motion_image と同じ丸め（倍率 0.02・斜め 0.5度・回転 1度）で当てる。描かれない（不透明度 0.02 以下・小片が無い・窓で切られる・字が差し替わっている）ときは文字列で理由を返す"""
+        c, o = self.plan[j], self.cuts[j]
+        dur = c["end"] - c["start"]
+        tl = self._cut_time(j, t) - c["start"]
+        dx, dy, scale, angle, alpha, _ct, _cr = o.glyph_state(g, tl, dur, hold=False)
+        if alpha <= 0.02:
+            return "字が描かれていません（不透明度 0.02 以下）"
+        gi = o._glyph_index(g)
+        outs = [x for x in o.mot.outs(tl, dur) if x[0] != "hold"]
+        ex = o.mot.extras(gi, outs)
+        gcx, gcy = o.glyph_center(g, scale, dx, dy)
+        total = o.base_angle + angle + g["angle"]
+        q = lambda v, s_: round(v / s_) * s_
+        sx = sy = 1.0
+        skew = 0.0
+        lx, ly = float(loc[0]), float(loc[1])
+        rot_deg = total
+        if ex is not None:
+            if ex["ch"] is not None:
+                return "字が別の字に差し替わっています"
+            sx, sy, skew = ex["sx"], ex["sy"], ex["skew"]
+            if ex["pieces"] is not None:
+                got = None
+                w, h = g["img"].size
+                cells = o._piece_cells(g, ex, gcx, gcy, scale, alpha)
+                col, row = lx + w / 2, ly + h / 2
+                for r, geom in cells:
+                    if geom is None:
+                        continue
+                    x0, x1, y0, y1, px_, py_, psx_, psy_, rot = geom
+                    if x0 <= col < x1 and y0 <= row < y1:
+                        got = (r, geom)
+                        break
+                if got is None:
+                    if all(r == "id" for r, _g in cells):
+                        got = None            # 全部そのまま＝字を丸ごと描く（下の通常の式）
+                    else:
+                        return "点を含む小片が描かれていません"
+                if got is not None:
+                    r, (x0, x1, y0, y1, px_, py_, psx_, psy_, rot) = got
+                    ox, oy = col - (x0 + x1) / 2, row - (y0 + y1) / 2
+                    ox, oy = ox * q(scale * psx_, 0.02), oy * q(scale * psy_, 0.02)
+                    th = math.radians(round(total - rot))
+                    return (px_ + ox * math.cos(th) + oy * math.sin(th), py_ - ox * math.sin(th) + oy * math.cos(th))
+        lx, ly = lx * q(sx * scale, 0.02), ly * q(sy * scale, 0.02)
+        if skew:
+            lx += math.tan(math.radians(q(skew, 0.5))) * ly
+        th = math.radians(round(rot_deg))
+        X, Y = gcx + lx * math.cos(th) + ly * math.sin(th), gcy - lx * math.sin(th) + ly * math.cos(th)
+        for _ph, _nm, out in outs:
+            if out.window is not None:
+                axis, lo, hi = out.window
+                ax, ay = o.anchor
+                if axis == "x" and not (round(ax + lo) <= X < round(ax + hi)) or axis != "x" and not (round(ay + lo) <= Y < round(ay + hi)):
+                    return "点が窓の外で描かれていません"
+        return (X, Y)
+
+    def _screen_point(self, t, p):
+        """画面の点（カメラの前）に、旧来のカメラ（camera_at）と増補のカメラ（_deco_box と同じ道）を当てる"""
+        W, H = VIDEO_SIZE
+        _bg, g_zoom, sx, sy = self.camera_at(t)
+        z = self._screen_zoom(g_zoom, sx, sy)
+        x = W / 2 + z * (p[0] - W / 2) + sx
+        y = H / 2 + z * (p[1] - H / 2) + sy
+        bx = self._deco_box(t, (x, y, x, y))
+        return bx[0], bx[1]
+
+    def _check_head_settle(self):
+        """検査（止める）C1：text_left・text_top を持ち W6 の入りを持つ行で、入りの最後のコマ（_enter_last_frame）に、各段の頭の字（読む順で最初の空白でない字）の
+        「ベースラインの高さのインクの左端 x」と、1段目の頭の字のベースライン y が、次のコマ（入りの結果が外れた姿。保持は入れない）から HEAD_SETTLE_PX を越えて離れていないこと。
+        次のコマへ跳ばない＝行の頭が入りの終わりで戻っている。カメラの姿勢も各コマの時刻で含める（安全域の検査と同じ道）。結果は self.head_settle_log[行] = (入りの名前, 最後のコマの時刻, 最大の x のずれ, y のずれ)"""
+        from look import LookError
+
+        self.head_settle_log = {}
+        if not self._strict:
+            return
+        for j, (c, o) in enumerate(zip(self.plan, self.cuts)):
+            if (c.get("text_left") is None and c.get("text_top") is None) or not o.glyphs or c.get("scene"):
+                continue
+            k = self._enter_last_frame(j)
+            if k is None:
+                continue
+            name = o.mot.names[0]
+            t0, t1 = k / FPS, (k + 1) / FPS
+            geo = o.mot.geo()
+            wx = wy = 0.0
+            for r, line in enumerate(geo.lines):
+                gi = next((i for i in line["js"] if not geo.u[i].isspace()), None)
+                if gi is None:
+                    continue
+                g = o.glyphs[gi]
+                if g.get("foot_dy") is None:
+                    raise LookError(f"行{c['index']}：W6 の入り {name} の頭の戻りを測れません（字にベースラインの情報がありません。横組みの通常の組版の行だけで使えます）")
+                col, ry = self._head_ink(o, g)
+                w, h = g["img"].size
+                locs = [("x", (col - w / 2, ry))] + ([("y", (col - w / 2, g["foot_dy"]))] if r == 0 else [])
+                for kind, loc in locs:
+                    a = self._head_screen(j, g, loc, t0)
+                    b = self._head_screen(j, g, loc, t1)
+                    for tag, v in (("入りの最後のコマ", a), ("次のコマ", b)):
+                        if isinstance(v, str):
+                            raise LookError(f"行{c['index']}・段{r + 1}：W6 の入り {name} の頭の戻りを測れません（{tag}で{v}）。"
+                                            f"頭の字が入りの最後のコマで描かれていない入りは、行の頭の固定と一緒に書けません")
+                    pa, pb = self._screen_point(t0, a), self._screen_point(t1, b)
+                    d = pa[0] - pb[0] if kind == "x" else pa[1] - pb[1]
+                    if kind == "x":
+                        wx = max(wx, abs(d))
+                    else:
+                        wy = max(wy, abs(d))
+                    if abs(d) > HEAD_SETTLE_PX + 1e-6:
+                        raise LookError(f"行{c['index']}・段{r + 1}：W6 の入り {name} は、入りの最後のコマ（{t0:.3f}秒）で行の頭が戻っていません"
+                                        f"（{'ベースラインの高さのインクの左端 x' if kind == 'x' else '1段目のベースライン y'} が、次のコマから {d:+.1f}px。許すのは ±{HEAD_SETTLE_PX:g}px）。"
+                                        f"行の頭の固定は読む間（入りの最後のコマから）だけに掛けます。入りを選び直すか、入りの値（行き過ぎ）を小さくした意匠にしてください")
+            self.head_settle_log[c["index"]] = (name, t0, wx, wy)
+        if self.head_settle_log:
+            self.look_notes.append("入りの最後のコマの頭のずれ（C1。x＝各段の頭のインク左端〈ベースラインの高さ〉・y＝1段目のベースライン、最大）："
+                                   + "、".join(f"行{n} {nm} x {dx_:.2f}px y {dy_:.2f}px" for n, (nm, _t, dx_, dy_) in sorted(self.head_settle_log.items())))
 
     def _check_safe_area(self):
         """検査（止める）：direction の safe_area（暫定の枠。値は direction に書く）に、全フレーム（30fps）で、読み字の外接矩形（carry の移動・
