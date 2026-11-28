@@ -5463,7 +5463,7 @@ class KineticRenderer:
                 if mx >= 0.02 or self._other_ink(act, t):
                     continue
             if mx < 0.02 and firsts.get(k) is None and any(
-                    self.cuts[j].mot is not None and self.cuts[j].mot.blank_ok(self._cut_time(j, t) - self.plan[j]["start"], self.plan[j]["end"] - self.plan[j]["start"])
+                    self.cuts[j].mot is not None and self.cuts[j].mot.blank_ok(self._cut_time(j, t) - self.plan[j]["start"], self.plan[j]["end"] - self.plan[j]["start"], marks_blank=bool(self._dir.get("blank_marks")))
                     for j in act):
                 self.blank_motion_frames.append(t)       # W6 の動きが意図して空にしたフレーム（除く。look_report に数を出す）
                 continue

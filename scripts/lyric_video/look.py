@@ -294,7 +294,7 @@ ACCENT_MODES = ("none", "key_word", "fill", "outline", "glow", "rows")   # rows�
 ITEM_ALIASES = {"tail_sec": "tail"}
 VOICE_ITEM_KEYS = {"role", "tail", "palette"}
 DIRECTION_TOP_KEYS = {"n_lines", "voices", "lines", "look", "key_word", "bg_transitions",
-                      "impacts", "slam_voice", "karaoke", "counter", "interludes", "vertical", "points", "safe_area", "latin_row_chars", "hold_grid"} | set(_parts.names("layer"))   # stack・page・halftone・backdrops は登録表の layer 群
+                      "impacts", "slam_voice", "karaoke", "counter", "interludes", "vertical", "points", "safe_area", "latin_row_chars", "hold_grid", "blank_marks"} | set(_parts.names("layer"))   # stack・page・halftone・backdrops は登録表の layer 群
 CARRY_DIRS = ("down", "up")          # carry（行全体を一定の速さで動かす保持）の向き
 CARRY_KEYS = {"px_s", "dir"}
 STACK_KEYS = {"lines", "dim", "clear_at_line"}   # stack（前の列を残して薄くする）
@@ -1196,6 +1196,8 @@ def validate_direction(direction, n_lines, vdefaults, theme=None):
                 raise LookError(f"direction: 行{n} の impact '{item['impact']}' が impacts にありません"
                                 f"（{', '.join(sorted(direction.get('impacts') or {})) or 'impacts なし'}）")
     _validate_stage3(direction, by_line, theme)
+    if "blank_marks" in direction and not isinstance(direction["blank_marks"], bool):
+        raise LookError("direction: blank_marks は true か false で書いてください（true＝線・枠・カーソルだけで字の無いコマも空白の検査で空と数える。書かない曲は従来どおり数えない）")
     if "hold_grid" in direction:        # null も検査に通す（黙って効かなくしない）
         _validate_hold_grid(direction["hold_grid"])
         if not any(it_.get("hold_beat") is not None for it_ in by_line.values()):

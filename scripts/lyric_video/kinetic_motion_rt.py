@@ -267,13 +267,16 @@ class Runtime:
             return None
         return {"sx": sx, "sy": sy, "skew": skew, "color": color, "ch": ch, "outline": outline, "clipx": cx, "clipy": cy, "pieces": pieces}
 
-    def blank_ok(self, tl, dur):
+    def blank_ok(self, tl, dur, marks_blank=False):
         """時刻 tl で、文字が1つも描かれなくてよいか（意図した空白）。意匠の blank：any＝その群のあいだ、tail＝退場の進み p が 0.7 以上の間。
-        入りで線・枠・カーソルを描いている間（Out の post・cursor が見える）も、描かれているものがあるので空とは数えない"""
+        入りで線・枠・カーソルを描いている間（Out の post・cursor が見える）も、描かれているものがあるので空とは数えない。
+        ただし marks_blank=True（direction の blank_marks）のときは、線・枠・カーソルだけで字の無いコマは空と数える（意匠の blank の指定は従来どおり効く）"""
         for ph, nm, out in self.outs(tl, dur):
             b = km.load_design(ph, nm)["blank"]
             if b == "any" or (b == "tail" and ph == "exit" and out.p >= 0.7):
                 return True
+            if marks_blank:
+                continue
             if out.cursor is not None or any((pr[-1] if pr[0] != "circle" else pr[-1]) > 0.05 for pr in out.post if pr[0] in ("line", "rect", "circle", "poly")):
                 return True
         return False
