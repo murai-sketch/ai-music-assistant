@@ -1,0 +1,21 @@
+{
+ "principle": "word_land",
+ "name": "word_slam_near_b",
+ "label": "語ごとスラム（着地前の大きさを小さく・大きい字向け）",
+ "note": "word_slam の s_from を 3.1 から 1.9 に。語が着地する前の大きさを小さくして、着地ごとの明暗の振れを抑える。組ごとに名前を分けて使う",
+ "phase": "enter",
+ "dur": {
+  "k": 0.45,
+  "min": 0.32,
+  "max": 1.0
+ },
+ "min_cut": 0.5,
+ "params": {
+  "mode": "slam",
+  "spread": 0.62,
+  "s_from": 1.9,
+  "rot_from": 7,
+  "alpha_k": 7,
+  "knock": 0.09
+ }
+}
