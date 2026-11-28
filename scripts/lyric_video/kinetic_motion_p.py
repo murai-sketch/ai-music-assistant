@@ -409,7 +409,8 @@ def glyph_zoom(ctx, P):
 
 # --- rule_line：線を引いて、字がそこから立つ・そこへ沈む・線で消える・線に沿って現れる -----------------------
 
-_RULE_E = {"style": ("choice", ["wipe", "lift"], "wipe"), "line_em": ("num", 0.2, 1.0, 0.64), "width_em": ("num", 0.01, 0.2, 0.05)}
+_RULE_E = {"style": ("choice", ["wipe", "lift"], "wipe"), "line_em": ("num", 0.2, 1.0, 0.64), "width_em": ("num", 0.01, 0.2, 0.05),
+           "head_lead": ("num", 0.0, 2.0, 0.0)}   # head_lead（wipe だけ）：各段のワイプの端を、その段の入りの頭（局所の進み 0）で、段の頭から「字の大きさ×head_lead」進んだ所から出す。0＝従来の画のまま
 _RULE_X = {"style": ("choice", ["strike", "sink"], "strike"), "line_em": ("num", 0.0, 1.0, 0.56), "width_em": ("num", 0.01, 0.2, 0.07)}
 
 
@@ -430,12 +431,20 @@ def _rule(ctx, P):
     if style == "wipe":
         st = min(0.28, 0.6 / nL)
         qs = {L["row"]: in_out_cubic(clamp((p - k * st) / (1 - (nL - 1) * st))) for k, L in enumerate(lines)}
+        lead = P["head_lead"] * size
+        started = {L["row"]: (p - k * st) >= 0 for k, L in enumerate(lines)}   # まだ始まっていない段（2段目以降）は頭出しをせず、今のまま隠す
+
+        def _edge(L, q):
+            if lead > 0 and started[L["row"]]:
+                return lerp(min(L["a0"] + lead, L["a1"]), L["a1"], q)
+            return lerp(L["a0"], L["a1"], q)
+
         for i in range(geo.n):
             L = geo.line_of(i)
             q = qs[L["row"]]
             if q >= 1:
                 continue
-            edge = lerp(L["a0"], L["a1"], q)
+            edge = _edge(L, q)
             em = geo.em[i]
             start = (geo.cy[i] if V else geo.cx[i]) - em / 2
             f = (edge - start) / max(1.0, em)
@@ -457,7 +466,7 @@ def _rule(ctx, P):
             if q >= 1:
                 continue
             a = lerp(L["a0"], L["a1"], in_cubic(clamp(q * 1.4 - 0.4)))
-            b = lerp(L["a0"], L["a1"], q)
+            b = _edge(L, q)
             _rule_line(out, ctx, L, a, b, L["c"] + size * P["line_em"], lw, ac, 1.0)
     elif style == "lift":
         multi = geo.n > 1

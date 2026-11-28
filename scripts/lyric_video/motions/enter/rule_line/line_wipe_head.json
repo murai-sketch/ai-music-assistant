@@ -1,0 +1,18 @@
+{
+ "principle": "rule_line",
+ "name": "line_wipe_head",
+ "label": "行送りワイプ（頭出し）",
+ "note": "line_wipe の各段のワイプの端を、入りの最初のコマから字の大きさ×0.5 進んだ所から出す。頭の字の一部が最初のコマで見える",
+ "phase": "enter",
+ "dur": {
+  "k": 0.4,
+  "min": 0.4,
+  "max": 0.9
+ },
+ "params": {
+  "style": "wipe",
+  "line_em": 0.64,
+  "width_em": 0.05,
+  "head_lead": 0.5
+ }
+}

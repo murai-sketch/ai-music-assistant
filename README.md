@@ -220,6 +220,7 @@ direction の最上位 `page`（縦組みの行を右へ送る）の `groups[].c
 
 **入り・カメラの settle 版（「入りの終わりでぴたりと止まる」ための意匠。既存の意匠は既定値のまま）：**
 - 入り：`mirror_snap_settle`・`push_in_settle`・`retype_nocursor_nomistype_head`・`word_slam_soft_a`／`word_slam_soft_b`（名前は仮）。`item_glitch` の `snap_back`、`retype` の `head_start` は引数で、既定は従来の値です。
+- 入り（値違い）：`word_slam_near_a`／`word_slam_near_b`（`word_slam` の `s_from` を 3.1 から 1.9 にした版。着地ごとの明暗の振れを抑える。組ごとに名前を分けて使うためのもの）。`line_wipe_head`（`line_wipe` の各段の端を、入りの最初のコマから字の大きさ×0.5 進んだ所から出す）。`rule_line` の `wipe` の引数 `head_lead`（0〜2、既定 0＝従来の画のまま。まだ始まっていない段〔2段目以降〕は頭出しせず隠したまま）。
 - カメラ：`rush_in_settle`（寄り続けを 0 に）・`shear_kick_settle`・`jump_cut_settle`（入りの間だけ。入りの終わりの1コマ前までに姿勢を戻す）。引数 `rush_in.drift`・`shear_kick`／`jump_cut` の `enter_only`。`settle_s`（0.05〜1.0、既定 0.30）は `shear_kick` だけの引数です（`jump_cut` には無い）。`enter_only` の意匠は W6 の入りを持つ行にだけ使えます（無い行に書くと direction の検査で止まる）。
 - 検査 C1：`text_left`／`text_top` を持つ行（上へ送る group の行でも、これらを書かない行は対象外）が W6 の入りを持つとき、入りの最後のコマで各段の頭のインク左端（ベースラインの高さ）と1段目のベースラインが、次のコマ（入りの結果が外れた姿）から 1px 以内であること（カメラの姿勢を含む。書き出しのときに止まる）。
 - 読む間の頭の検査：C1 と同じ範囲の行で、読む間（入りの最後のコマから退場の始まりまで。退場が無ければ表示の終わりまで）の全コマに、カメラ込みの頭の位置（C1 と同じ点）が、同じコマのカメラ無しの位置から 1px 以内であること（頭の字が描かれていないコマは飛ばす。書き出しのときに止まる）。
