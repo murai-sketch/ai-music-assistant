@@ -387,12 +387,41 @@ def motion_image(sprites, key, img, sx, sy, skew, angle, alpha, clipx, clipy, ct
     return im
 
 
+_DOT_FALLBACK = ("\u30fb", "\u2022", "\u00b7", ".")   # 中黒・U+2022・U+00B7・ピリオドの順。書体にある最初のもの
+_DOT_CACHE = {}
+
+
+def _dot_for_font(sprites, fpath, gsize):
+    """to_dot / dot_grow が替える字（中黒）が書体に無いとき（欧文書体）は豆腐になる。書体にある点の字を返す。
+    あれば中黒のまま（和文の書体は従来と同じ）。書体に無い字は、存在しない符号位置の字と同じ画像になることで見分ける"""
+    key = (fpath, gsize)
+    hit = _DOT_CACHE.get(key)
+    if hit is not None:
+        return hit
+    pick = _DOT_FALLBACK[0]
+    try:
+        font = sprites.fonts.get(fpath, gsize)
+        ref = font.getmask("\U0010FFFF")
+        refk = (ref.size, bytes(ref))
+        for c in _DOT_FALLBACK:
+            m = font.getmask(c)
+            if (m.size, bytes(m)) != refk:
+                pick = c
+                break
+    except Exception:
+        pass
+    _DOT_CACHE[key] = pick
+    return pick
+
+
 def _sub_sprite(o, sprites, g, ch, rgb):
     """字の差し替え（・、番号、打ち間違いの字）の画像。字の大きさ・書体・縁は元の字と同じ"""
     info = g.get("sub")
     if info is None:
         return None
     fpath, gsize, fill, stroke, sw, vflag = info
+    if ch == "\u30fb":
+        ch = _dot_for_font(sprites, fpath, gsize)
     fill_hex = "#%02X%02X%02X" % tuple(rgb) if rgb is not None else fill
     key = ("msub", ch, fpath, gsize, fill_hex, stroke, sw, vflag)
     hit = sprites.xform.get(key)
