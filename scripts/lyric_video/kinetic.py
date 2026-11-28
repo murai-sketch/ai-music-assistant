@@ -3903,6 +3903,11 @@ class KineticRenderer:
         self.plan_all = plan
         self.song_end_extended = None       # 最後の行を曲の長さまで延ばしたら (行番号, 元の end, 新しい end)（U14）
         self.look_notes = []
+        for c_ in plan:
+            if c_.get("exit_fell"):
+                f_ = c_["exit_fell"]
+                self.look_notes.append(f"行{c_['index']}：direction の退場 {f_['from']}（{f_['len']:.2f}秒）が、歌い終わりから表示の終わりまでの余韻 {f_['tail']:.2f}秒に収まらず fade に落ちました（止めずに記録。"
+                                       f"残すには表示の終わりを延ばすか、退場を短くする）")
         self.theme = (look or {}).get("theme")
         self.themed = self.theme is not None
         self._scene_fonts = {}           # scene の行の書体（行の位置 → 書体）
@@ -7924,6 +7929,10 @@ def apply_direction(plan, direction, vdefaults, alignment=None, words=None, use_
             name = "swap"          # 積んだ列は消え方の動きを持たない（残した列を最後の状態のまま描くため）
         c["exit"] = name
         _fit_exit_to_tail(c)
+        if name != c["exit"] and it.get("exit") is not None:
+            # S2-E2：direction で名指しした退場が、余韻に収まらず fade に落ちた。止めずに記録する（描画器が look_notes に1行出す）
+            c["exit_fell"] = {"from": name, "len": round(_exit_len_sec(dict(c, exit=name)), 3),
+                              "tail": round(c["end"] - c["sung_end"], 3)}
     return plan
 
 
