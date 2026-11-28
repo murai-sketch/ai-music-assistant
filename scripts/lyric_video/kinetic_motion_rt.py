@@ -674,20 +674,51 @@ def draw_motion(o, frame, tl, dur, sprites, dim, alpha_step):
         for im, px, py in allitems:
             frame.paste(im, (px, py), im)
     else:
-        x0 = min(px for _im, px, _py in allitems)
-        y0 = min(py for _im, _px, py in allitems)
-        x1 = max(px + im.size[0] for im, px, _py in allitems)
-        y1 = max(py + im.size[1] for im, _px, py in allitems)
-        layer = Image.new("RGBA", (x1 - x0, y1 - y0), (0, 0, 0, 0))
-        for im, px, py in allitems:
-            layer.alpha_composite(im, (px - x0, py - y0))
-        kind, polys = mask
-        scr = [[(ax + x * ca - y * sa, ay + x * sa + y * ca) for x, y in pts] for pts in polys]
-        m = _poly_mask(layer.size, scr, (x0, y0), inside=(kind == "keep"))
-        a = ImageChops.multiply(layer.getchannel("A"), m)
-        layer.putalpha(a)
+        layer, x0, y0 = _masked_layer(allitems, mask, ax, ay, ca, sa)
         frame.paste(layer, (x0, y0), layer)
     _draw_overlay(frame, o, outs, tl)
+
+
+def _masked_layer(allitems, mask, ax, ay, ca, sa):
+    """字の画像の一覧を1枚に重ね、多角形の窓（mask）で切った層と、その左上 (x0, y0)。描く側（draw_motion）と空白の検査（ink_drawn）が同じこの関数を通る"""
+    x0 = min(px for _im, px, _py in allitems)
+    y0 = min(py for _im, _px, py in allitems)
+    x1 = max(px + im.size[0] for im, px, _py in allitems)
+    y1 = max(py + im.size[1] for im, _px, py in allitems)
+    layer = Image.new("RGBA", (x1 - x0, y1 - y0), (0, 0, 0, 0))
+    for im, px, py in allitems:
+        layer.alpha_composite(im, (px - x0, py - y0))
+    kind, polys = mask
+    scr = [[(ax + x * ca - y * sa, ay + x * sa + y * ca) for x, y in pts] for pts in polys]
+    m = _poly_mask(layer.size, scr, (x0, y0), inside=(kind == "keep"))
+    a = ImageChops.multiply(layer.getchannel("A"), m)
+    layer.putalpha(a)
+    return layer, x0, y0
+
+
+def ink_drawn(o, sprites, tl, dur, gis):
+    """字 gis（o.glyphs の番号の並び）のうち、時刻 tl に画素が1つでも描かれるものがあるか。空白の検査（kinetic._check_no_blank_frames）が使う。
+    窓（window）・切り（clipx・clipy）・小片・差し替えは glyph_parts の中で、多角形の窓（mask）は _masked_layer で、描く側と同じ関数が当たる。
+    行の複写（echo）・切り口の片（slices）は見ない（描かれる字があれば描かれているとみなす＝今までと同じ側）"""
+    rt = o.mot
+    outs = rt.outs(tl, dur)
+    rad = math.radians(o.base_angle)
+    ca, sa = math.cos(rad), math.sin(rad)
+    ax, ay = o.anchor
+    mask = None
+    for _ph, _nm, out in outs:
+        if out.mask is not None:
+            mask = out.mask
+    items = []
+    for gi in gis:
+        parts, _why = glyph_parts(o, sprites, o.glyphs[gi], gi, outs, tl, dur)
+        items.extend((pt.im, pt.px, pt.py) for pt in parts)
+    if not items:
+        return False
+    if mask is None:
+        return any(im.getchannel("A").getbbox() is not None for im, _px, _py in items)
+    layer, _x0, _y0 = _masked_layer(items, mask, ax, ay, ca, sa)
+    return layer.getchannel("A").getbbox() is not None
 
 
 def _crop_keep(im, box):

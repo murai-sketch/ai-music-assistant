@@ -4013,6 +4013,8 @@ class KineticRenderer:
             self._check_safe_area()
             self._check_up_overlap()
             self._check_rule_in()
+            if getattr(self, "_strict", False):
+                self._check_no_blank_frames(ink=True)       # S2-E3：窓・切り・mask で隠れた分（写し・送った行・stack ができた後）
         self.counter = None
         self.counter_skipped = 0
         self._cut_rects = {}
@@ -5428,14 +5430,18 @@ class KineticRenderer:
         次の行へ替わる。direction の無い曲は handoff ＝ 開始なので、従来の「開始で替わる」と同じ（動き §10-8 ①）"""
         return max(bisect.bisect_right(self._switch_starts, t) - 1, 0)
 
-    def _check_no_blank_frames(self):
+    def _check_no_blank_frames(self, ink=False):
         """検査（止める）：どれかのカットの [開始, 表示の終わり) に入る 30fps のフレームで、描かれる文字の不透明度の最大が 0.02 未満のものが
         あれば止める。除くのは、隙間（前の行の表示の終わり ＜ 次の行の開始）の後の最初の1フレームだけ。設計の空白（隙間・間奏・アウトロ）は
-        表示区間の外なので除かれる。結果は self.blank_frames（[(時刻, 前の行, 次の行)]。除いたものは含めない）"""
+        表示区間の外なので除かれる。結果は self.blank_frames（[(時刻, 前の行, 次の行)]。除いたものは含めない）
+
+        ink=True（S2-E3。写し・送った行・stack の層ができた後に呼ぶ2回目）：不透明度は 0.02 以上だが、W6 の窓・切り・window・mask で
+        字の画素が1つも残らず（_cut_ink_opacity）、ほかに写し・送った行・stack の字も無いコマを、同じ門で止める。1回目で止まったコマは見ない"""
         from look import LookError
 
-        self.blank_frames = []
-        self.blank_motion_frames = []
+        if not ink:
+            self.blank_frames = []
+            self.blank_motion_frames = []
         bad = []
         end = max(c["end"] for c in self.plan)
         firsts = {}
@@ -5453,6 +5459,12 @@ class KineticRenderer:
                 continue
             act = self._active(t)
             mx = max([self._cut_opacity(j, self._cut_time(j, t)) for j in act] + [0.0])
+            if ink:
+                if mx < 0.02:
+                    continue                                    # 1回目の検査が見たコマ
+                mx = max([self._cut_ink_opacity(j, self._cut_time(j, t)) for j in act] + [0.0])
+                if mx >= 0.02 or self._other_ink(act, t):
+                    continue
             if mx < 0.02 and firsts.get(k) is None and any(
                     self.cuts[j].mot is not None and self.cuts[j].mot.blank_ok(self._cut_time(j, t) - self.plan[j]["start"], self.plan[j]["end"] - self.plan[j]["start"])
                     for j in act):
@@ -5461,11 +5473,36 @@ class KineticRenderer:
             if mx < 0.02 and firsts.get(k) is None:
                 prev = self.plan[idx - 1]["index"] if idx > 0 else None
                 bad.append((t, prev, self.plan[idx]["index"]))
-        self.blank_frames = bad
+        self.blank_frames = (self.blank_frames + bad) if ink else bad
         if bad:
             lines = [f"{t:.3f}秒（前の行 {a}・次の行 {b}）" for t, a, b in bad[:8]]
             raise LookError(f"文字が1つも描かれないフレームが {len(bad)} 個あります（表示区間の中。隙間の後の最初の1フレームは除く）。止めました：\n  "
-                            + "\n  ".join(lines))
+                            + "\n  ".join(lines)
+                            + ("\n  （字は不透明ですが、窓・切り・mask で隠れて画素が残らないコマです）" if ink else ""))
+
+    def _other_ink(self, act, t):
+        """行 act の字のほかに、そのコマで描かれる字があるか：送った行の写し（page.axis: up）・送られた行（page）・残した列（stack）。描く側（draw）と同じ表を見る"""
+        for j in act:
+            if self._stack_prev.get(j):
+                return True
+            for rec in self._up_of.get(j, ()):
+                if self.handoff[j] - 1e-9 <= t < rec["until"]:
+                    return True
+            if self._page_of and any(a > 0.004 for _p, _dx, a in self._page_state(j, t)):
+                return True
+        return False
+
+    def _cut_ink_opacity(self, j, t):
+        """空白の検査（_check_no_blank_frames）だけが使う。_cut_opacity と同じ値だが、W6 の動きを持つカットは、窓（window）・切り（clipx・clipy）・
+        多角形の窓（mask）で字の画素が1つも残らないコマを 0 とする（描く側と同じ glyph_parts・_masked_layer を通る＝kinetic_motion_rt.ink_drawn）。
+        見え始め（seen_at）の判定は _cut_opacity のまま（変えると全曲の切り替えのコマが動く）"""
+        v = self._cut_opacity(j, t)
+        o, c = self.cuts[j], self.plan[j]
+        if v < 0.02 or o.mot is None or not o.glyphs:
+            return v
+        tl, dur = t - c["start"], c["end"] - c["start"]
+        gis = [gi for gi, g in enumerate(o.glyphs) if o.glyph_opacity(g, tl, dur) > 0.02]
+        return v if kinetic_motion_rt.ink_drawn(o, o._shared, tl, dur, gis) else 0.0
 
     def _cut_time(self, j, t):
         """カット j を描く時刻。延ばした間（次の行の見え始めまで）は、最後に描かれた状態で止める"""
