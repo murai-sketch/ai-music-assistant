@@ -4134,16 +4134,32 @@ class KineticRenderer:
             k += 1
         return k if has_enter(k) else None
 
-    def _deco_box(self, t, box):
-        """検査用：旧来のカメラを当てた後の画面の箱（x0,y0,x1,y1）に、増補のカメラ（_deco_pose）の姿勢を当てた外接を返す。増補のカメラが無ければそのまま（S2-K1）"""
-        if not self._has_deco_cam:
-            return box
-        pose = self._deco_pose(t, self._active(t), fill=(0, 0, 0))       # 検査は色を使わない（背景色の計算は __init__ の途中で呼べない）
+    def _screen_matrix(self, t, active, fill=None):
+        """画面全体のカメラの 3×3 行列（出力の座標 → 元の座標。frame_at が transform に渡すものと同じ）と、増補のカメラの姿勢 pose（無ければ None）。
+        旧来のカメラ（camera_at の寄り・揺れ。寄りが 1.0005 以下で揺れが無ければ恒等）と、増補のカメラ（_deco_pose）を1つにまとめる。
+        描く側（frame_at）と検査（_screen_map・_screen_point・_check_safe_area・_entry_rect）の式はここ1つ。fill は姿勢の背景色（検査は色を使わない）"""
+        W, H = VIDEO_SIZE
+        _bg, g_zoom, sx, sy = self.camera_at(t)
+        Z = np.eye(3)
+        if g_zoom > 1.0005 or sx or sy:
+            z = self._screen_zoom(g_zoom, sx, sy)
+            a = 1 / z
+            Z = np.array([[a, 0, W / 2 - a * W / 2 - sx / z], [0, a, H / 2 - a * H / 2 - sy / z], [0, 0, 1.0]])
+        pose = self._deco_pose(t, active, fill=fill) if (self._has_deco_cam or fill is None) else None
         if pose is None:
-            return box
-        M = kinetic_deco.pose_forward(pose)
-        pts = [M @ np.array([x, y, 1.0]) for x in (box[0], box[2]) for y in (box[1], box[3])]
-        return (min(p_[0] for p_ in pts), min(p_[1] for p_ in pts), max(p_[0] for p_ in pts), max(p_[1] for p_ in pts))
+            return Z, None
+        return Z @ kinetic_deco.pose_inverse(pose), pose
+
+    def _screen_map(self, t, pts):
+        """検査用：画面の点（カメラの前）の並びを、画面全体のカメラ（_screen_matrix の逆行列）で写した点の並び"""
+        M, _pose = self._screen_matrix(t, self._active(t), fill=(0, 0, 0))     # 検査は色を使わない（背景色の計算は __init__ の途中で呼べない）
+        Mi = np.linalg.inv(M)
+        return [(Mi[0, 0] * x + Mi[0, 1] * y + Mi[0, 2], Mi[1, 0] * x + Mi[1, 1] * y + Mi[1, 2]) for x, y in pts]
+
+    def _screen_box(self, t, box):
+        """検査用：画面の箱（x0,y0,x1,y1。カメラの前）を、画面全体のカメラで写した外接"""
+        p = self._screen_map(t, [(x, y) for x in (box[0], box[2]) for y in (box[1], box[3])])
+        return (min(q[0] for q in p), min(q[1] for q in p), max(q[0] for q in p), max(q[1] for q in p))
 
     def _head_ink(self, o, g):
         """字の画像の中の、ベースラインの高さでのインクの左端：(列, その行の中心の、画像の中心からの縦の距離)。列は α が 50% 以上の最初の列（画素の左の境界）。
@@ -4204,14 +4220,8 @@ class KineticRenderer:
         return (X, Y)
 
     def _screen_point(self, t, p):
-        """画面の点（カメラの前）に、旧来のカメラ（camera_at）と増補のカメラ（_deco_box と同じ道）を当てる"""
-        W, H = VIDEO_SIZE
-        _bg, g_zoom, sx, sy = self.camera_at(t)
-        z = self._screen_zoom(g_zoom, sx, sy)
-        x = W / 2 + z * (p[0] - W / 2) + sx
-        y = H / 2 + z * (p[1] - H / 2) + sy
-        bx = self._deco_box(t, (x, y, x, y))
-        return bx[0], bx[1]
+        """画面の点（カメラの前）に、画面全体のカメラ（_screen_matrix。旧来のカメラと増補のカメラ）を当てる"""
+        return self._screen_map(t, [p])[0]
 
     def _check_head_settle(self):
         """検査（止める）C1：text_left・text_top を持ち W6 の入りを持つ行で、入りの最後のコマ（_enter_last_frame）に、各段の頭の字（読む順で最初の空白でない字）の
@@ -4413,13 +4423,8 @@ class KineticRenderer:
                 if seen <= 2:
                     continue          # 入りの最初の2フレーム
                 boxes += o.overlay_boxes(tc - c["start"], dur)      # W6 の入りの線・形・カーソル（G5a）
-                _bg, g_zoom, sx, sy = self.camera_at(t)
-                z = self._screen_zoom(g_zoom, sx, sy)
-                x0 = W / 2 + z * (min(b_[0] for b_ in boxes) - W / 2) + sx
-                x1 = W / 2 + z * (max(b_[2] for b_ in boxes) - W / 2) + sx
-                y0 = H / 2 + z * (min(b_[1] for b_ in boxes) - H / 2) + sy
-                y1 = H / 2 + z * (max(b_[3] for b_ in boxes) - H / 2) + sy
-                x0, y0, x1, y1 = self._deco_box(t, (x0, y0, x1, y1))      # 増補のカメラの姿勢（S2-K1）
+                x0, y0, x1, y1 = self._screen_box(t, (min(b_[0] for b_ in boxes), min(b_[1] for b_ in boxes),
+                                                      max(b_[2] for b_ in boxes), max(b_[3] for b_ in boxes)))      # 画面全体のカメラ（寄り・揺れ・増補の姿勢。S2-E5）
                 in_enter = k_enter is not None and k < k_enter
                 over = _safe_area_over(sa_enter if in_enter else sa, x0, y0, x1, y1)
                 in_exit = ex_len is not None and tc - c["start"] >= dur - ex_len - 1e-9
@@ -4467,12 +4472,6 @@ class KineticRenderer:
                     k0, k1 = max(k0, int(math.floor(a * FPS)) - 1), min(k1, int(math.ceil(b * FPS)) + 1)
                 for k in range(k0, k1 + 1):
                     t = k / FPS
-                    _bg, g_zoom, sx, sy = self.camera_at(t)
-                    z = self._screen_zoom(g_zoom, sx, sy)
-                    x0 = W / 2 + z * (min(b_[0] for b_ in boxes) - W / 2) + sx
-                    x1 = W / 2 + z * (max(b_[2] for b_ in boxes) - W / 2) + sx
-                    y0 = H / 2 + z * (min(b_[1] for b_ in boxes) - H / 2) + sy
-                    y1 = H / 2 + z * (max(b_[3] for b_ in boxes) - H / 2) + sy
                     if en_spec:
                         # S2-K2：safe_area.enter を書いた曲だけ。カメラを掛ける前の箱（写しの置き場）は全区間・今の枠
                         bx0, bx1 = min(b_[0] for b_ in boxes), max(b_[2] for b_ in boxes)
@@ -4481,7 +4480,8 @@ class KineticRenderer:
                         if over:
                             raise LookError(f"行{self.plan[rec['p']]['index']}の送った行（歌っているのは行{self.plan[j]['index']}・{t:.2f}秒）：カメラを掛ける前の写しの箱が安全域（safe_area）からはみ出します（{'、'.join(over)}）。"
                                             f"黙って縮めず止めました。この境目で group を分けて（送らずに）ください")
-                    x0, y0, x1, y1 = self._deco_box(t, (x0, y0, x1, y1))      # 増補のカメラの姿勢（S2-K1）
+                    x0, y0, x1, y1 = self._screen_box(t, (min(b_[0] for b_ in boxes), min(b_[1] for b_ in boxes),
+                                                          max(b_[2] for b_ in boxes), max(b_[3] for b_ in boxes)))      # 画面全体のカメラ（寄り・揺れ・増補の姿勢。S2-E5）
                     sa_c = sa
                     if k_enter_j is not None and k < k_enter_j:
                         sa_c = self._sa_enter_box(sa, wide=0.0)      # S2-K2：カメラを掛けた後の箱は、歌っている行の入りの間だけ左右・右下の角を画面の内側まで（上下 0・画面の外は不可＝offscreen の例外は当てない）
@@ -5312,15 +5312,12 @@ class KineticRenderer:
         W, H = VIDEO_SIZE
         tl = t - c["start"]
         dur = c["end"] - c["start"]
-        _bg, g_zoom, sx, sy = self.camera_at(t)
-        z = self._screen_zoom(g_zoom, sx, sy)
         boxes = [b for b in (o.glyph_box(g, tl, dur) for g in o.glyphs) if b is not None]
         if not boxes:
             return None
         x0, x1 = min(b[0] for b in boxes), max(b[2] for b in boxes)
         y0, y1 = min(b[1] for b in boxes), max(b[3] for b in boxes)
-        f = lambda v, half, sh: half + z * (v - half) + sh   # draw 後の画面全体の寄り・揺れ（_foreground の transform と同じ）
-        return f(x0, W / 2, sx), f(y0, H / 2, sy), f(x1, W / 2, sx), f(y1, H / 2, sy)
+        return self._screen_box(t, (x0, y0, x1, y1))     # draw 後の画面全体のカメラ（frame_at の transform と同じ行列。S2-E5）
 
     def still_frame(self, t, safe_overlay=False):
         """静止画用のフレーム。safe_overlay＝True なら安全域（direction の safe_area）の枠を細い線で重ねる（静止画だけ。mp4 には描かない）"""
@@ -7243,28 +7240,16 @@ class KineticRenderer:
                     frame = Image.blend(frame, white, 0.7 if df < 1 else 0.3)
         if grain > 0:
             frame = kinetic_fx.apply_grain(frame, t, grain)
-        pose = self._deco_pose(t, active)
+        M, pose = self._screen_matrix(t, active)       # 画面全体のカメラ（検査と同じ行列。S2-E5）
         if pose is not None:
             # 増補のカメラ（画面全体）。寄り・揺れ（g_zoom・sx・sy）の変換と1回にまとめて写す（2回に分けると、2回ぼやける）
-            W, H = VIDEO_SIZE
-            Z = np.eye(3)
-            if g_zoom > 1.0005 or sx or sy:
-                z = self._screen_zoom(g_zoom, sx, sy)
-                a = 1 / z
-                Z = np.array([[a, 0, W / 2 - a * W / 2 - sx / z], [0, a, H / 2 - a * H / 2 - sy / z], [0, 0, 1.0]])
-            M = Z @ kinetic_deco.pose_inverse(pose)
             frame = frame.transform(VIDEO_SIZE, Image.AFFINE, (M[0, 0], M[0, 1], M[0, 2], M[1, 0], M[1, 1], M[1, 2]), resample=Image.BILINEAR,
                                     fillcolor=tuple(pose.get("fill") or (0, 0, 0)))
             if pose["blur"] > 0.4:
                 frame = frame.filter(ImageFilter.GaussianBlur(pose["blur"]))
             return frame
         if g_zoom > 1.0005 or sx or sy:
-            W, H = VIDEO_SIZE
-            z = self._screen_zoom(g_zoom, sx, sy)
-            a = 1 / z
-            c0 = W / 2 - a * W / 2 - sx / z
-            f0 = H / 2 - a * H / 2 - sy / z
-            frame = frame.transform(VIDEO_SIZE, Image.AFFINE, (a, 0, c0, 0, a, f0), resample=Image.BILINEAR)
+            frame = frame.transform(VIDEO_SIZE, Image.AFFINE, (M[0, 0], M[0, 1], M[0, 2], M[1, 0], M[1, 1], M[1, 2]), resample=Image.BILINEAR)
         return frame
 
     def _deco_pose(self, t, active, fill=None):
