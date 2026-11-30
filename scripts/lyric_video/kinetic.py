@@ -6553,7 +6553,7 @@ class KineticRenderer:
         color = tuple(int(round(v)) for v in self.bg_color_at(t))
         im = self._theme_solid.get(color)
         if im is not None:
-            return im.copy()
+            return self._copy_overlay(t, im.copy(), color)
         arr = np.empty((VIDEO_SIZE[1], VIDEO_SIZE[0], 3), dtype=np.int16)
         arr[:, :] = color
         if self._paper:
