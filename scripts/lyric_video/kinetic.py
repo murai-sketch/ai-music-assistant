@@ -7268,6 +7268,12 @@ class KineticRenderer:
             # 増補のカメラ（画面全体）。寄り・揺れ（g_zoom・sx・sy）の変換と1回にまとめて写す（2回に分けると、2回ぼやける）
             frame = frame.transform(VIDEO_SIZE, Image.AFFINE, (M[0, 0], M[0, 1], M[0, 2], M[1, 0], M[1, 1], M[1, 2]), resample=Image.BILINEAR,
                                     fillcolor=tuple(pose.get("fill") or (0, 0, 0)))
+            if self._copy_tex and self.themed:
+                # texture.copy のある曲：縮めて空いた外を、地の単色でなく、そのコマの質感ありの地の画で塗る。型（全面 255）を同じ行列で写し、
+                # 完全に埋まった画素だけを写した画にする（縁の半端な画素は地の側。内側の画素は変わらない）。ぼかしは1回のまま
+                mask = Image.new("L", VIDEO_SIZE, 255).transform(VIDEO_SIZE, Image.AFFINE, (M[0, 0], M[0, 1], M[0, 2], M[1, 0], M[1, 1], M[1, 2]),
+                                                                 resample=Image.BILINEAR, fillcolor=0)
+                frame = Image.composite(frame, self._themed_background(t), mask.point(lambda v: 255 if v >= 255 else 0))
             if pose["blur"] > 0.4:
                 frame = frame.filter(ImageFilter.GaussianBlur(pose["blur"]))
             return frame
