@@ -4013,6 +4013,10 @@ class KineticRenderer:
             self._check_safe_area()
             self._check_up_overlap()
             self._check_rule_in()
+            if self._light_bands is not None:
+                from look import LookError as _LE_lb
+
+                self._light_bands.bind(self, _LE_lb)       # 芯の通る間に字が無いこと・地の替わるコマ（止める）
             if getattr(self, "_strict", False):
                 self._check_no_blank_frames(ink=True)       # S2-E3：窓・切り・mask で隠れた分（写し・送った行・stack ができた後）
         self.counter = None
@@ -6406,6 +6410,12 @@ class KineticRenderer:
                 self._dir["backdrops"],
                 lambda kind, n: float(plan_all[n - 1]["start" if kind == "start" else "end"]),
                 WORK_DIR_BG, _LE)
+        # 光の帯（direction の light_bands。無い曲は None で、何も通らない。字の有無・地の替わるコマの検査は _check_light_bands）
+        self._light_bands = None
+        if self._dir.get("light_bands"):
+            import kinetic_lightband
+
+            self._light_bands = kinetic_lightband.LightBands(self._dir["light_bands"], VIDEO_SIZE[1])
         # 間奏・アウトロの効果（direction の interludes。指定した区間だけ。他の空きには出ない）
         self.interlude_spans = []
         song_len = self.duration or look.get("duration")
@@ -6674,6 +6684,8 @@ class KineticRenderer:
             bgf = self._themed_background(t)
             if self._backdrops is not None:
                 bgf = self._backdrops.apply(bgf, t)
+            if self._light_bands is not None:
+                bgf = self._light_bands.apply(bgf, t, self._themed_background)
             bgf = self._deco_background(bgf, t)
             frame = self._themed_interlude(bgf, t)
         else:

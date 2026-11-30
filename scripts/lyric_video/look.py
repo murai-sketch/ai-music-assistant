@@ -374,7 +374,7 @@ ACCENT_MODES = ("none", "key_word", "fill", "outline", "glow", "rows")   # rows�
 ITEM_ALIASES = {"tail_sec": "tail"}
 VOICE_ITEM_KEYS = {"role", "tail", "palette"}
 DIRECTION_TOP_KEYS = {"n_lines", "voices", "lines", "look", "key_word", "bg_transitions",
-                      "impacts", "slam_voice", "karaoke", "counter", "interludes", "vertical", "points", "safe_area", "latin_row_chars", "hold_grid", "blank_marks"} | set(_parts.names("layer"))   # stack・page・halftone・backdrops は登録表の layer 群
+                      "impacts", "slam_voice", "karaoke", "counter", "interludes", "vertical", "points", "safe_area", "latin_row_chars", "hold_grid", "blank_marks", "light_bands"} | set(_parts.names("layer"))   # stack・page・halftone・backdrops は登録表の layer 群
 CARRY_DIRS = ("down", "up")          # carry（行全体を一定の速さで動かす保持）の向き
 CARRY_KEYS = {"px_s", "dir"}
 STACK_KEYS = {"lines", "dim", "clear_at_line"}   # stack（前の列を残して薄くする）
@@ -1345,6 +1345,12 @@ def validate_direction(direction, n_lines, vdefaults, theme=None):
         if theme is None:
             raise LookError("direction: backdrops がありますが、テーマが指定されていません")
         kinetic_backdrop.validate(direction["backdrops"], n_lines, LookError)
+    if direction.get("light_bands") is not None:
+        import kinetic_lightband   # 遅延 import
+
+        if theme is None:
+            raise LookError("direction: light_bands がありますが、テーマが指定されていません")
+        kinetic_lightband.validate(direction["light_bands"], n_lines, LookError, hidden)
     trs = direction.get("bg_transitions", [])
     if not isinstance(trs, list):
         raise LookError("direction: bg_transitions は配列で書いてください")
