@@ -6374,6 +6374,14 @@ class KineticRenderer:
         self._fonts = look.get("fonts") or {}
         self._paper = (theme.get("texture") or {}).get("paper", "plain") != "none"
         self._text_width = (theme.get("layout") or {}).get("text_width", TEXT_WIDTH)
+        # コピーした紙の質感（texture.copy。書かない曲は None で、背景の道を1行も変えない）
+        self._copy_tex = None
+        for it in ((theme.get("texture") or {}).get("copy") or []):
+            self._copy_tex = self._copy_tex or []
+            w = it["where"]
+            self._copy_tex.append({"light": w == "light",
+                                   "bgs": set() if w == "light" else {tuple(_hex(theme["palettes"][n]["bg"])) for n in w},
+                                   "args": (it["fog"], it["toner"], tuple(it["specks"]), tuple(it["seed"]), it["tone"])})
         self._strict = bool(look.get("direction"))   # direction のある曲は、下限割れ・高さ超過で止める
         # 入替の行の karaoke は 0 フレームで出す（direction のある曲だけ。入替 ＝ 前の行の終わり ≧ 開始。_compute_shown と同じ規則）
         self._hard_in = {c["index"] for j, c in enumerate(plan)
@@ -6553,7 +6561,22 @@ class KineticRenderer:
         out = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8))
         if len(self._theme_solid) < 12 and any(color == _hex(p["bg"]) for p in self.theme["palettes"].values()):
             self._theme_solid[color] = out   # 配色そのものの色だけキャッシュする
-        return out.copy() if color in self._theme_solid else out
+        out = out.copy() if color in self._theme_solid else out
+        return self._copy_overlay(t, out, color)
+
+    def _copy_overlay(self, t, im, color):
+        """texture.copy：地の画（質感なし）にコピーの質感を足す。キャッシュには入れない（毎回足す）。copy を書かない曲はそのまま返す"""
+        if not self._copy_tex:
+            return im
+        for it in self._copy_tex:
+            if (sum(color) / 3 >= 128) if it["light"] else (color in it["bgs"]):
+                arr = np.asarray(im).astype(np.float32) + self._copy_delta_at(t, it)
+                return Image.fromarray(np.clip(np.rint(arr), 0, 255).astype(np.uint8))
+        return im
+
+    def _copy_delta_at(self, t, item):
+        """時刻 t に足す質感（H, W, 1）。今は時刻によらず固定の画。紙の層だけを動かす口（呼び先で差し替える）"""
+        return kinetic_bg.copy_texture(*item["args"][:2], item["args"][2], item["args"][3], item["args"][4])
 
     def _active(self, t):
         """時刻 t に描くカット（番号）。1カット1メッセージ：次のカットが見え始める（handoff）まで前のカットを描き、次は描かない。

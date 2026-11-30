@@ -241,6 +241,55 @@ def paper_texture(wa):
     return _PAPER[key]
 
 
+_COPY = {}
+
+
+def copy_texture(fog, toner, specks, seed, tone):
+    """コピーした紙の静止した質感（テーマの texture.copy）。灰色だけ（R・G・B に同じ値を足す）・毎コマ同じ・種は固定。
+    戻り値は (H, W, 1) の float32（地の画に足してから四捨五入して 0〜255 に切る）。
+      fog   ：かぶり（低い周波数のむら）の深さ（段）
+      toner ：粉の濃さ（紙とトナーの差の目安）
+      specks：[細かい点の数, 点の数]
+      seed  ：[かぶりの種, 粉の種]
+      tone  ："darken"（明るい地用。かぶり・粉とも暗くする）／"lighten"（暗い地用。同じ作りで符号だけ返す）
+    引数ごとに1回だけ作って置く。"""
+    key = (float(fog), float(toner), int(specks[0]), int(specks[1]), int(seed[0]), int(seed[1]), tone)
+    if key in _COPY:
+        return _COPY[key]
+    sgn = -1.0 if tone == "darken" else 1.0
+    H, W = VIDEO_SIZE[1], VIDEO_SIZE[0]
+
+    # かぶり：2層の正規乱数を blur・拡大・平均0/標準偏差1に直して重ね、百分位で 0〜1 に伸ばす
+    rng = np.random.default_rng(int(seed[0]))
+
+    def layer(cell, sigma):
+        n = rng.normal(0, 1, (H // cell + 2, W // cell + 2)).astype(np.float32)
+        im = Image.fromarray(((n - n.min()) / (n.max() - n.min()) * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(sigma))
+        im = im.resize((W + 2 * cell, H + 2 * cell), Image.BICUBIC).crop((cell, cell, cell + W, cell + H))
+        a = np.asarray(im, np.float32)
+        return (a - a.mean()) / a.std()
+    f = 0.65 * layer(16, 3.0) + 0.35 * layer(6, 2.0)
+    lo, hi = np.percentile(f, 1), np.percentile(f, 99.5)
+    u = np.clip((f - lo) / (hi - lo), 0, 1)
+    fog_a = (sgn * float(fog)) * u
+
+    # 粉：4倍の画に楕円を描いて BOX で縮める（組ごとに先に位置・半径・濃さをまとめて引く）
+    rng = np.random.default_rng(int(seed[1]))
+    S = 4
+    im = Image.new("L", (W * S, H * S), 0)
+    d = ImageDraw.Draw(im)
+    for cnt, (alo, ahi), (rlo, rhi) in ((int(specks[0]), (0.10, 0.22), (0.5, 0.9)), (int(specks[1]), (0.18, 0.32), (1.0, 1.8))):
+        xs = rng.uniform(0, W, cnt); ys = rng.uniform(0, H, cnt); rs = rng.uniform(rlo, rhi, cnt); als = rng.uniform(alo, ahi, cnt)
+        for x, y, r, a in zip(xs, ys, rs, als):
+            rx = r * rng.uniform(0.8, 1.25); ry = r * rng.uniform(0.8, 1.25)
+            d.ellipse([(x - rx) * S, (y - ry) * S, (x + rx) * S, (y + ry) * S], fill=int(a * 255))
+    a = np.asarray(im.resize((W, H), Image.BOX), np.float32) / 255
+    specks_a = (sgn * a) * float(toner)
+
+    _COPY[key] = (fog_a + specks_a)[:, :, None].astype(np.float32)
+    return _COPY[key]
+
+
 def apply_paper(frame, wa):
     """単色の背景に紙の質感（粒子＋繊維）を薄く乗せる。"""
     arr = np.asarray(frame).astype(np.int16) + paper_texture(wa)

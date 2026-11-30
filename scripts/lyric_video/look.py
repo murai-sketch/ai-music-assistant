@@ -24,7 +24,10 @@ look.py
             thicken {below_px, px}（以下の大きさで同色の縁で太らせる）・layer_outline {px}（層が重なるときだけ背景色の縁）
   palettes: bg・text（必須）、stroke・sub・accent（任意）。名前は自由（"image" は使えない）
   voices.<声>: role・palette・tail。default_role／default_palette: direction 無し（--look だけ）のときの既定
-  layout.text_width: 文字を収める横幅 px（左右の余白 92px なら 896）。texture: paper（plain / none）・bg_image（false のみ。単色背景）
+  layout.text_width: 文字を収める横幅 px（左右の余白 92px なら 896）。texture: paper（plain / none）・bg_image（false のみ。単色背景）・
+    copy（コピーした紙の静止した質感。項目の配列 [{"where": "light" | ["<配色>", ...], "tone": "darken" | "lighten",
+    "fog": 数, "toner": 数, "specks": [細かい点の数, 点の数], "seed": [かぶりの種, 粉の種]}]。全部の鍵が必要。
+    where "light"＝その時刻の地の色の平均が 128 以上のとき（補間の途中も乗る）／配色の名前＝その配色の地の色と一致したとき）
 
 演出（direction.json）の形:
   {
@@ -82,6 +85,80 @@ def _theme_path(name_or_path):
     if p.suffix == ".json" or p.parent != Path("."):
         return p
     return LOOKS_DIR / f"{name_or_path}.json"
+
+
+def _hex_rgb(h):
+    return [int(h[i:i + 2], 16) for i in (1, 3, 5)]
+
+
+def _num(v):
+    return not isinstance(v, bool) and isinstance(v, (int, float)) and math.isfinite(v)
+
+
+def _int(v):
+    return not isinstance(v, bool) and isinstance(v, int)
+
+
+COPY_KEYS = {"where", "tone", "fog", "toner", "specks", "seed"}
+
+
+def _validate_texture_copy(theme, val, where):
+    """texture.copy：コピーした紙の静止した質感。項目の配列。全部書く（黙って既定値に戻さない）。"""
+    if not isinstance(val, list) or not val:
+        raise LookError(f"{where}: texture.copy は項目の配列で書いてください（空・\"none\" は書かない。使わないなら鍵ごと消す）")
+    pals = theme["palettes"]
+
+    def lum(name):
+        c = _hex_rgb(pals[name]["bg"])
+        return sum(c) / 3
+    seen = {}      # 地の色 -> 項目の番号
+    light_at = None
+    named_light = {}
+    for i, it in enumerate(val):
+        tag = f"{where}: texture.copy[{i}]"
+        if not isinstance(it, dict):
+            raise LookError(f"{tag} がオブジェクトではありません")
+        miss = COPY_KEYS - set(it)
+        extra = set(it) - COPY_KEYS
+        if miss:
+            raise LookError(f"{tag} に {', '.join(sorted(miss))} がありません（全部書いてください）")
+        if extra:
+            raise LookError(f"{tag} に未知の鍵 {', '.join(sorted(extra))} があります")
+        if it["tone"] not in ("darken", "lighten"):
+            raise LookError(f"{tag}.tone は darken か lighten で書いてください")
+        w = it["where"]
+        if w == "light":
+            if it["tone"] != "darken":
+                raise LookError(f"{tag}: where が light のとき tone は darken だけです（明るい地用）")
+            if light_at is not None:
+                raise LookError(f"{tag}: where light が重複しています（texture.copy[{light_at}] と）")
+            light_at = i
+        elif isinstance(w, list) and w and all(isinstance(n, str) for n in w):
+            for n in w:
+                if n not in pals:
+                    raise LookError(f"{tag}.where の配色 '{n}' が palettes にありません")
+                c = tuple(_hex_rgb(pals[n]["bg"]))
+                if c in seen:
+                    raise LookError(f"{tag}: 配色 '{n}' の地の色が texture.copy[{seen[c]}] と重なります（1つの地に質感は1項目だけ）")
+                seen[c] = i
+                if lum(n) >= 128:
+                    named_light[n] = i
+        else:
+            raise LookError(f"{tag}.where は \"light\" か、配色の名前の空でない配列で書いてください")
+        if not (_num(it["fog"]) and 0 < it["fog"] <= 20):
+            raise LookError(f"{tag}.fog は 0 より大きく 20 以下の数値で書いてください")
+        if not (_num(it["toner"]) and 0 < it["toner"] <= 255):
+            raise LookError(f"{tag}.toner は 0 より大きく 255 以下の数値で書いてください")
+        sp = it["specks"]
+        if not (isinstance(sp, list) and len(sp) == 2 and all(_int(x) and 0 <= x <= 5000 for x in sp)):
+            raise LookError(f"{tag}.specks は [細かい点の数, 点の数]（0〜5000 の整数2つ）で書いてください")
+        sd = it["seed"]
+        if not (isinstance(sd, list) and len(sd) == 2 and all(_int(x) and x >= 0 for x in sd)):
+            raise LookError(f"{tag}.seed は [かぶりの種, 粉の種]（0 以上の整数2つ）で書いてください")
+    if light_at is not None and named_light:
+        n = next(iter(named_light))
+        raise LookError(f"{where}: texture.copy[{named_light[n]}] が名指しした配色 '{n}' は地の平均が 128 以上で、"
+                        f"texture.copy[{light_at}] の light と重なります")
 
 
 def validate_theme(theme, where="テーマ"):
@@ -148,10 +225,13 @@ def validate_theme(theme, where="テーマ"):
             continue
         if key == "bg_image" and val is False:
             continue
+        if key == "copy":
+            _validate_texture_copy(theme, val, where)
+            continue
         # 版ズレ・粒子とひっかき傷・長い影・模様・背景画像は、この版のテーマでは使えない（黙って無視しない）
         if val in (False, None, [], "none", "off"):
             continue
-        raise LookError(f"{where}: texture.{key}={val!r} は未対応です（paper: plain|none、bg_image: false のみ）")
+        raise LookError(f"{where}: texture.{key}={val!r} は未対応です（paper: plain|none、bg_image: false、copy のみ）")
     parts = theme.get("parts") or {}
     if not isinstance(parts, dict) or not set(parts) <= {"glow", "counter"}:
         raise LookError(f"{where}: parts は glow・counter だけ書けます")
