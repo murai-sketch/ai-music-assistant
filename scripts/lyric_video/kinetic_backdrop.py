@@ -15,8 +15,12 @@ direction の backdrops：単色の背景（テーマの配色の背景色・補
                                                         # 帯の外（字の無い所）だけ上限を超えて強くできる
     {"image": "<名前>", "mode": "band",
      "level": [[<時刻>, <値>], ...],        # 画像を重ねる最大の割合（0〜1。例 0.3）
-     "band":  {"from_y": 1440, "ramp": 260}}   # この高さから下へ、ramp px かけて 0→1 に増える（これより上は重ならない）
+     "band":  {"from_y": 1440, "ramp": 260,    # この高さから下へ、ramp px かけて 0→1 に増える（これより上は重ならない）
+               "to_y": 1800}}                   # 任意。この高さへ向かって、ramp px かけて 1→0 に戻る（これより下は重ならない）。書かなければ画面の下端まで 1 のまま
   ]
+  band の from_y は負の値も書ける。from_y ≤ −ramp なら、画面の最上行から 1（画像がそのまま形の正本になり、level が時間の正本になる）。
+  band の項目は何個でも書ける。項目は書いた順に、前の結果の上へ混ぜ合わせて重なる（後の項目が、掛かる範囲で前の項目を上書きする）。
+  別々の level で動かしたい2つの画像（例：画面の縁から差す光と、細い線）は、to_y で後の項目の掛かる範囲を狭めると、互いを消さずに独立に動かせる。
   時刻：秒（数）／"start:N"（行 N の開始）／"end:N"（行 N の表示の終わり）。後ろに +秒／-秒 を付けられる（例 "end:24+1.0"）。
   image：scripts/lyric_video/_work/backgrounds/ からの相対パス。拡張子は省略可（png・jpg・jpeg・webp の順）。同じ名前で置き換えれば差し替わる。
          どんな大きさでも、画面を覆うように拡大して中央を使う。texture は明るさの平均を引いて使うので、元の絵の明るさ・色は効かない（形だけ）。
@@ -84,9 +88,12 @@ def validate(spec, n_lines, LookError):
         else:
             _check_keys(it.get("level"), where + ".level", n_lines, LookError, 0, 1)
             b = it.get("band")
-            if (not isinstance(b, dict) or set(b) != {"from_y", "ramp"} or any(isinstance(x, bool) or not isinstance(x, (int, float)) for x in b.values())
-                    or not 0 <= b["from_y"] < H or b["ramp"] <= 0):
-                raise LookError(f"direction: {where} の band は {{\"from_y\": 高さ(px), \"ramp\": 増える幅(px)}} で書いてください")
+            if (not isinstance(b, dict) or set(b) not in ({"from_y", "ramp"}, {"from_y", "ramp", "to_y"})
+                    or any(isinstance(x, bool) or not isinstance(x, (int, float)) for x in b.values())
+                    or not -H <= b["from_y"] < H or b["ramp"] <= 0
+                    or ("to_y" in b and not b["from_y"] < b["to_y"] <= H)):
+                raise LookError(f"direction: {where} の band は {{\"from_y\": 高さ(px。負も可), \"ramp\": 増える幅(px)}}"
+                                f"（任意で \"to_y\": 下端の高さ(px。from_y より大きく、画面の高さ以下)）で書いてください")
             if "move" in it:
                 raise LookError(f"direction: {where} の move は mode: texture だけに書けます")
             if "outside" in it:
@@ -153,6 +160,11 @@ class Backdrops:
                 m = np.clip((y - b["from_y"]) / b["ramp"], 0.0, 1.0)
                 rec["img"] = img
                 rec["mask"] = (m * m * (3 - 2 * m))[:, None, None]   # smoothstep
+                if "to_y" in b:
+                    # 下端（任意）。to_y で 0、そこから上へ ramp かけて 1 に戻る（上端と同じ smoothstep の鏡写し）。書かない項目はここを通らず、上の式の結果のまま。
+                    # mode: texture の outside（字の帯の外へ 0→1）は別の意味のマスクなので、ここには統合しない
+                    m2 = np.clip((b["to_y"] - y) / b["ramp"], 0.0, 1.0)
+                    rec["mask"] = rec["mask"] * (m2 * m2 * (3 - 2 * m2))[:, None, None]
             self.items.append(rec)
 
     @staticmethod
