@@ -16,7 +16,10 @@ direction の backdrops：単色の背景（テーマの配色の背景色・補
     {"image": "<名前>", "mode": "band",
      "level": [[<時刻>, <値>], ...],        # 画像を重ねる最大の割合（0〜1。例 0.3）
      "band":  {"from_y": 1440, "ramp": 260,    # この高さから下へ、ramp px かけて 0→1 に増える（これより上は重ならない）
-               "to_y": 1800}}                   # 任意。この高さへ向かって、ramp px かけて 1→0 に戻る（これより下は重ならない）。書かなければ画面の下端まで 1 のまま
+               "to_y": 1800},                   # 任意。この高さへ向かって、ramp px かけて 1→0 に戻る（これより下は重ならない）。書かなければ画面の下端まで 1 のまま
+     "zoom":  [[<時刻>, <倍率>], ...]}      # 任意（band だけ）。画像だけを画面の中心へ寄せる倍率（1 以上。1＝寄らない）。区間の外は最初／最後の値。
+                                             # 時刻の間は直線でつなぐ。寄るのはこの項目の画像だけ（地・紙の粒・他の項目・帯・粉・字は動かない）。
+                                             # 式は写真の背景の寄り（kinetic_bg.camera_affine）と同じ。倍率が 1 のコマは元の画像をそのまま混ぜる。書かない項目は今と同じ
   ]
   band の from_y は負の値も書ける。from_y ≤ −ramp なら、画面の最上行から 1（画像がそのまま形の正本になり、level が時間の正本になる）。
   band の項目は何個でも書ける。項目は書いた順に、前の結果の上へ混ぜ合わせて重なる（後の項目が、掛かる範囲で前の項目を上書きする）。
@@ -34,9 +37,11 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+import kinetic_bg
+
 W, H = 1080, 1920
 MODES = ("texture", "band")
-ITEM_KEYS = {"image", "mode", "level", "move", "band", "outside"}
+ITEM_KEYS = {"image", "mode", "level", "move", "band", "outside", "zoom"}
 _TIME = re.compile(r"^(start|end):(\d+)([+-]\d+(?:\.\d+)?)?$")
 _EXTS = (".png", ".jpg", ".jpeg", ".webp")
 
@@ -85,6 +90,8 @@ def validate(spec, n_lines, LookError):
                 _check_keys(it["move"], where + ".move", n_lines, LookError, -200, 200)
             if "band" in it:
                 raise LookError(f"direction: {where} の band は mode: band だけに書けます")
+            if "zoom" in it:
+                raise LookError(f"direction: {where} の zoom は mode: band だけに書けます")
         else:
             _check_keys(it.get("level"), where + ".level", n_lines, LookError, 0, 1)
             b = it.get("band")
@@ -94,6 +101,8 @@ def validate(spec, n_lines, LookError):
                     or ("to_y" in b and not b["from_y"] < b["to_y"] <= H)):
                 raise LookError(f"direction: {where} の band は {{\"from_y\": 高さ(px。負も可), \"ramp\": 増える幅(px)}}"
                                 f"（任意で \"to_y\": 下端の高さ(px。from_y より大きく、画面の高さ以下)）で書いてください")
+            if "zoom" in it:
+                _check_keys(it["zoom"], where + ".zoom", n_lines, LookError, 1, 2)
             if "move" in it:
                 raise LookError(f"direction: {where} の move は mode: texture だけに書けます")
             if "outside" in it:
@@ -154,11 +163,15 @@ class Backdrops:
                     m = np.clip(d / float(o["ramp"]), 0.0, 1.0)
                     rec["out_w"] = (m * m * (3 - 2 * m)).astype(np.float32)   # 帯の中 0 → 帯の外 1（smoothstep）
             else:
-                img = np.asarray(_cover(Image.open(path).convert("RGB"), False), dtype=np.float32)
+                src = _cover(Image.open(path).convert("RGB"), False)
+                img = np.asarray(src, dtype=np.float32)
                 y = np.arange(H, dtype=np.float32)
                 b = it["band"]
                 m = np.clip((y - b["from_y"]) / b["ramp"], 0.0, 1.0)
                 rec["img"] = img
+                if "zoom" in it:
+                    rec["src"] = src          # 寄せるときの元（画面を覆う大きさの RGB）
+                    rec["zoom"] = self._keys(it["zoom"], resolve_line_time, LookError, where=f"backdrops[{i}].zoom")
                 rec["mask"] = (m * m * (3 - 2 * m))[:, None, None]   # smoothstep
                 if "to_y" in b:
                     # 下端（任意）。to_y で 0、そこから上へ ramp かけて 1 に戻る（上端と同じ smoothstep の鏡写し）。書かない項目はここを通らず、上の式の結果のまま。
@@ -199,6 +212,12 @@ class Backdrops:
         j = max(i for i, x in enumerate(mt) if x <= t)
         return rec["move_o"][j] + rec["move_v"][j] * (t - mt[j])
 
+    @staticmethod
+    def zoomed(src, s):
+        """画像（PIL RGB。W×H）を中心へ s 倍に寄せた配列（float32）。式は kinetic_bg.camera_affine（angle 0・振り 0）"""
+        coef = kinetic_bg.camera_affine(src.width, src.height, W, H, s, 0.0, 0.0, 0.0)
+        return np.asarray(src.transform((W, H), Image.AFFINE, coef, resample=Image.BILINEAR), dtype=np.float32)
+
     def apply(self, frame, t):
         """frame：PIL RGB（背景色＋紙の粒）。強さが 0 の項目は通らない"""
         arr = None
@@ -223,7 +242,12 @@ class Backdrops:
                 else:
                     arr += (rows * lv)[:, :, None]
             else:
-                arr = arr * (1 - rec["mask"] * lv) + rec["img"] * (rec["mask"] * lv)
+                img = rec["img"]
+                if "zoom" in rec:
+                    s = self.level_at(rec["zoom"], t)
+                    if s != 1.0:         # 1 のコマは元の配列をそのまま使う（再標本化を通さない）
+                        img = self.zoomed(rec["src"], s)
+                arr = arr * (1 - rec["mask"] * lv) + img * (rec["mask"] * lv)
         if arr is None:
             return frame
         return Image.fromarray(np.clip(np.rint(arr), 0, 255).astype(np.uint8))

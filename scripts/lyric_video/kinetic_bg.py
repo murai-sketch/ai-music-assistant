@@ -40,6 +40,23 @@ PATTERNS_KIDS = [kinetic_parts.q("bg", n) for n in ("dots", "waves", "rings", "c
 BUSY_DECOR = ("wall", "tunnel", "rings", "radial", "tape")
 
 
+def camera_affine(CW, CH, W, H, zoom, px, py, th):
+    """寄り・振り・傾きのカメラを PIL の AFFINE 係数（a, b, c, d, e, f）にする純関数。
+    CW×CH＝元の絵（画面を覆う大きさ）、W×H＝出力、zoom＝寄り（呼ぶ側で傾き用の下限を掛けてから渡す）、
+    px・py＝振り（-1〜1。寄りの余白の何割ずらすか）、th＝傾き（ラジアン）。
+    写真の背景の寄り（kinetic._Background.image_at）と、direction の backdrops の zoom（kinetic_backdrop）が同じ式を呼ぶ。"""
+    room_x = max((CW - W / zoom) / 2, 0)
+    room_y = max((CH - H / zoom) / 2, 0)
+    cx = CW / 2 + px * room_x
+    cy = CH / 2 + py * room_y
+    cos_t, sin_t = math.cos(th), math.sin(th)
+    a, b = cos_t / zoom, -sin_t / zoom
+    d, e = sin_t / zoom, cos_t / zoom
+    c = cx - a * W / 2 - b * H / 2
+    f = cy - d * W / 2 - e * H / 2
+    return a, b, c, d, e, f
+
+
 def _hex(c):
     if isinstance(c, tuple):
         return c

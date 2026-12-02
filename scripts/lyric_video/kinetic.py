@@ -3606,15 +3606,7 @@ class _Background:
         # 傾けても画面外（黒）が見えない最小の寄り
         zoom = max(zoom, math.cos(th) + (W / H) * abs(math.sin(th)) + 0.01, 1.0)
         CW, CH = cover.size
-        room_x = max((CW - W / zoom) / 2, 0)
-        room_y = max((CH - H / zoom) / 2, 0)
-        cx = CW / 2 + px * room_x
-        cy = CH / 2 + py * room_y
-        cos_t, sin_t = math.cos(th), math.sin(th)
-        a, b = cos_t / zoom, -sin_t / zoom
-        d, e = sin_t / zoom, cos_t / zoom
-        c = cx - a * W / 2 - b * H / 2
-        f = cy - d * W / 2 - e * H / 2
+        a, b, c, d, e, f = kinetic_bg.camera_affine(CW, CH, W, H, zoom, px, py, th)
         return cover.transform(VIDEO_SIZE, Image.AFFINE, (a, b, c, d, e, f), resample=Image.BILINEAR)
 
     def solid(self, color):
