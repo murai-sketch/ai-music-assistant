@@ -60,6 +60,10 @@ def excluded():
     # 重ね打ち（同じ字をわずかにずらして打ち重ねる）。字の大きさに比例したずらし量で、白地・色紙の上での見え方と小さな字での穴の潰れが自動の曲では未検証。direction で名指しして使う
     for n in ("overprint_diag", "overprint_down"):
         out[("treat_design", f"shadow/{n}")] = "重ね打ち。字の大きさに合わせたずらし量で、自動の曲の行（背景・字の大きさが未知）での穴の潰れ・見え方が未検証。direction の treat で名指しして使う"
+    # 曲ごとに direction で名指しして使う組の意匠。自動の曲の行（背景・字の大きさが未知）での見え方は未検証で、足すと今までの自動の曲の候補の並び（抽選）が変わる
+    for n in ("edge/offset_mix", "edge/inline_dark", "shadow/extrude_mix"):
+        out[("treat_design", n)] = ("曲ごとに direction で名指しして使う組の意匠。自動の曲の行（背景・字の大きさが未知）での見え方は未検証で、"
+                                    "足すと今までの自動の曲の候補の並び（抽選）が変わる。direction の treat で名指しして使う")
     # W6（入り・保持・退場の増補。kinetic_motion）は気分のタグを付けていない（kinetic_parts の tags は空）ので、enabled_techniques は選ばない。理由を残す
     import kinetic_motion
     for ph in ("enter", "hold", "exit"):

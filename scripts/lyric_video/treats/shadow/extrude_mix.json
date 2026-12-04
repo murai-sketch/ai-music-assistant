@@ -1,0 +1,25 @@
+{
+ "principle": "shadow",
+ "name": "extrude_mix",
+ "label": "立体の影（混色・字の動きに合わせない）",
+ "note": "影の色だけ地と字の混色 20%。follow_motion を false にすると W6 の動きに合わせず字ごとの影で描く",
+ "scope": "line",
+ "white_ok": true,
+ "cost": "draw",
+ "vertical": "same",
+ "mode": "extrude",
+ "steps": 40,
+ "dx": 0.707,
+ "dy": 0.707,
+ "step_px": 1,
+ "blur": 0,
+ "color": {
+  "mix": [
+   "bg",
+   "text",
+   0.2
+  ]
+ },
+ "alpha": 1.0,
+ "follow_motion": false
+}

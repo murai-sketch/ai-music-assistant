@@ -1,0 +1,29 @@
+{
+ "principle": "edge",
+ "name": "offset_mix",
+ "label": "ずらした縁（暗い縁つき）",
+ "note": "ずらした線（地と字の混色 20%）の上に暗い縁 8px",
+ "scope": "line",
+ "white_ok": true,
+ "cost": "sprite",
+ "vertical": "same",
+ "lines": [
+  {
+   "px": "size*0.045",
+   "color": {
+    "mix": [
+     "bg",
+     "text",
+     0.2
+    ]
+   },
+   "dx": 10,
+   "dy": 10
+  },
+  {
+   "px": 8,
+   "color": "#0B0B0F"
+  }
+ ],
+ "core": null
+}

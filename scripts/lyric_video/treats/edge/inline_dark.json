@@ -1,0 +1,24 @@
+{
+ "principle": "edge",
+ "name": "inline_dark",
+ "label": "内側の線（暗い縁つき）",
+ "note": "暗い縁 8px の上に内側の線。0.36倍で字の面が割れる",
+ "scope": "line",
+ "white_ok": true,
+ "min_stroke_px": 14,
+ "cost": "sprite",
+ "vertical": "same",
+ "judge": "面の中に地の色の細い線が入る。暗い縁 8px を足しても 0.36倍で字の面が割れる（色では直らない）",
+ "lines": [
+  {
+   "px": 8,
+   "color": "#0B0B0F"
+  },
+  {
+   "px": "size*0.025",
+   "color": "bg",
+   "inset": true
+  }
+ ],
+ "core": null
+}
