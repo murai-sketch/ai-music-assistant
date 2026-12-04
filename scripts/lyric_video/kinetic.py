@@ -2047,7 +2047,7 @@ class _Cut:
         """字の影（treat の shadow）：全部の字の影を先に描いてから字本体を上に描く（隣の字に影がかぶらない）。字ごとに焼いた画像を字と同じ変形で1回貼る"""
         cut = self.cut
         ent = self.t_shadow
-        if self.mot is not None:
+        if self.mot is not None and ent["d"].get("follow_motion", True):      # follow_motion が false の影の意匠は、W6 の行でも下の字ごとの道（glyph_state）で描く
             if cut["entrance"] != "mask":
                 kinetic_motion_rt.draw_shadow(self, frame, tl, dur, sprites, dim)      # W6 の行：影も字と同じ横伸縮・斜め・窓で
             return

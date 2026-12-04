@@ -64,7 +64,7 @@ def _fail(where, msg):
 _COMMON = {"principle", "name", "label", "note", "scope", "white_ok", "min_stroke_px", "min_size_px", "cost", "vertical", "judge", "extra_px"}
 _SCHEMA = {
     "edge": {"lines", "core"},
-    "shadow": {"mode", "steps", "dx", "dy", "step_px", "step_min", "blur", "color", "alpha", "fade", "ink", "gap"},
+    "shadow": {"mode", "steps", "dx", "dy", "step_px", "step_min", "blur", "color", "alpha", "fade", "ink", "gap", "follow_motion"},
     "fill": {"mode", "amount", "pitch", "duty", "deg", "lo", "hi", "width", "at", "split_at", "colors", "period"},
     "mark": {"tool", "sides", "px", "color", "pad", "len", "top", "bottom", "alpha", "under", "shape", "r", "dy", "on", "invert", "invert_text",
              "size_k", "at", "line_px", "over_text", "karaoke_only", "color_light", "fit_window", "v_axis"},
@@ -172,6 +172,8 @@ def _check_shadow(where, d):
     _check_num(where, "alpha", d.get("alpha", 1.0), 0.1, 1.0, expr=False)
     if "fade" in d and not isinstance(d["fade"], bool):
         _fail(where, "fade は true / false で書いてください")
+    if "follow_motion" in d and not isinstance(d["follow_motion"], bool):
+        _fail(where, "follow_motion は true / false で書いてください（書かなければ true＝W6 の動きがある行では影も字と同じ動きで描く。false＝W6 の動きに合わせず字ごとの影で描く）")
     if d.get("mode") == "stack" and d.get("steps", 1) > 1 and not is_expr(d.get("step_px", 8)) and d.get("step_px", 8) < 6:
         _fail(where, "stack の step_px は 6px 以上で書いてください（4px 以下では long と見分けがつかない）")
     if "ink" in d:
